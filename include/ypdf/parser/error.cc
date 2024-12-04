@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <iostream>
 #include <iomanip>
+#include <iterator>
 #include <sstream>
 
 namespace ypdf::parser {
