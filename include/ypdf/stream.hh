@@ -18,4 +18,6 @@
 #include <ypdf/stream/dct_input_filter.hh>
 #include <ypdf/stream/png_predictor_input_filter.hh>
 
+#include <ypdf/stream/ccittfax_input_filter.hh>
+
 #endif // YPDF_STREAM_HH
