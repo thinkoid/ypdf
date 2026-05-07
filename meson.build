@@ -8,6 +8,7 @@ boost_deps = dependency('boost', modules : [
 
 libjpeg_dep = dependency('libjpeg')
 libturbojpeg_dep = dependency('libturbojpeg')
+ccittfax_dep = dependency('ccittfax')
 
 subdir('include')
 subdir('src')

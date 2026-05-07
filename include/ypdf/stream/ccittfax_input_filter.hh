@@ -3,7 +3,7 @@
 #ifndef YPDF_IOSTREAMS_CCITTFAX_INPUT_FILTER_HH
 #define YPDF_IOSTREAMS_CCITTFAX_INPUT_FILTER_HH
 
-#include <ccittfax/ccittfax.h>
+#include <ccittfax.h>
 
 #include <boost/iostreams/concepts.hpp>
 #include <boost/iostreams/read.hpp>

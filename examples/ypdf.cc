@@ -143,6 +143,26 @@ make_filtering_istream(const options_t &opts, const ast::dict_t &dict)
                 ptr->push(io_::lzw_input_filter_t());
             } else if (filter == "/DCTDecode") {
                 ptr->push(io_::dct_input_filter_t());
+            } else if (filter == "/CCITTFaxDecode") {
+                cf_params_t params = { };
+
+                auto int_param = [&](const char *key, int def) {
+                    return dict.has(key) ? ast::as< int >(dict.at(key)) : def;
+                };
+
+                auto bool_param = [&](const char *key, bool def) {
+                    return dict.has(key) ? ast::as< bool >(dict.at(key)) : def;
+                };
+
+                params.k                  = int_param("/K",       0);
+                params.columns            = int_param("/Columns",  1728);
+                params.rows               = int_param("/Rows",     0);
+                params.end_of_line        = bool_param("/EndOfLine",       false);
+                params.encoded_byte_align = bool_param("/EncodedByteAlign", false);
+                params.end_of_block       = bool_param("/EndOfBlock",       true);
+                params.black_is_1         = bool_param("/BlackIs1",         false);
+
+                ptr->push(io_::ccittfax_input_filter_t(params));
             } else {
                 throw std::runtime_error("unsupported filter");
             }
