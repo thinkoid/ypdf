@@ -13,7 +13,6 @@
 #define ASSERT YPDF_ASSERT
 
 #define YPDF_UNUSED(x) ((void)&x)
-#define UNUSED YPDF_UNUSED
 
 #define YPDF_DO_CAT(x, y) x##y
 #define YPDF_CAT(x, y) YPDF_DO_CAT(x, y)

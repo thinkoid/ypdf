@@ -50,9 +50,9 @@ BOOST_DATA_TEST_CASE(
     eof, bad, fail)
 
 {
-    UNUSED(eof);
-    UNUSED(bad);
-    UNUSED(fail);
+    YPDF_UNUSED(eof);
+    YPDF_UNUSED(bad);
+    YPDF_UNUSED(fail);
 
     using namespace ypdf;
 
