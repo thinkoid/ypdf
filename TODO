@@ -1,0 +1,59 @@
+-*- mode: org; -*-
+
+#+title: ypdf TODOs
+#+startup: overview
+
+* Confirmed parser defects
+- [ ] Unterminated arrays currently succeed.
+- [ ] =stream_()= succeeds on non-=stream= input.
+- [ ] The PDF major version is hardcoded to 1.
+- [ ] Unknown literal-string escapes duplicate characters.
+- [ ] Octal escape range checks are wrong.
+- [ ] Hex strings reject legal whitespace.
+- [ ] Indirect objects accept multiple body objects.
+- [ ] PDF keywords are accepted as prefixes without delimiter checks.
+
+* Parser structure and semantics
+- [ ] Add regression tests first for composite parser failures and malformed input.
+- [ ] Introduce one =skip_trivia()= abstraction for whitespace plus comments.
+- [ ] Use =skip_trivia()= consistently wherever PDF whitespace is legal.
+- [ ] Define and document parser failure semantics.
+- [ ] Investigate replacing the current consuming-failure =bool= API with a richer parse result.
+- [ ] Preserve caller position on failure.
+- [ ] Preserve the farthest error position for diagnostics.
+
+* Streams
+- [ ] Remodel streams as a composite AST value containing dictionary plus byte data.
+- [ ] Ensure each indirect object contains exactly one object.
+- [ ] Parse stream bodies primarily from =/Length=.
+- [ ] Keep =endstream= scanning only as an explicit recovery path.
+
+* Xref handling
+- [ ] Bounds-check =startxref=.
+- [ ] Bounds-check =/Prev= offsets.
+- [ ] Bounds-check object offsets.
+- [ ] Bounds-check stream and object lengths.
+- [ ] Detect cyclic =/Prev= chains.
+- [ ] Replace assertions on untrusted PDF input with parse errors or exceptions.
+- [ ] Use appropriately sized and distinct types instead of routing offsets through =int=.
+
+* AST representation
+- [ ] Investigate raw-versus-decoded representation for PDF names.
+- [ ] Investigate raw-versus-decoded representation for PDF strings.
+- [ ] Pay particular attention to escaped names affecting semantic lookup.
+
+* Design constraints
+- [ ] Preserve ypdf's existing design character.
+- [ ] Keep the hand-written recursive-descent parser.
+- [ ] Keep compact, tiny recognizers.
+- [ ] Keep direct iterator logic.
+- [ ] Keep ceremony low.
+- [ ] Do not replace the parser with a parser framework.
+
+* Suggested order
+- [ ] Add tests.
+- [ ] Fix the confirmed concrete bugs.
+- [ ] Add trivia and token-boundary handling.
+- [ ] Redesign the stream AST and add =/Length= handling.
+- [ ] Harden xref processing.
+- [ ] Improve diagnostics and parser API semantics.
