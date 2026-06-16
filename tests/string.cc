@@ -41,6 +41,13 @@ dataset {
     {  "<ab",                "<ab", false }, // 6
     {  "<ab>",              "<ab>", true  }, // 7
     {  "<abc>",            "<abc>", true  }, // 8
+    //
+    // Whitespace between hex digits is allowed (PDF 7.3.4.3) -- the whole
+    // span is consumed (and the whitespace dropped from the stored lexeme).
+    //
+    {  "<ab cd>",        "<ab cd>", true  }, // 9
+    {  "<48 65 6c>",  "<48 65 6c>", true  }, // 10
+    {  "< ab >",          "< ab >", true  }, // 11
 };
 
 BOOST_DATA_TEST_CASE(string_, data::make (dataset), s, v, b)

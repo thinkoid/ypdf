@@ -2,6 +2,9 @@
 // Copyright 2020 Thinkoid, LLC
 
 #include <ypdf/parser/string.hh>
+#include <ypdf/parser/character.hh>
+
+#include <cctype>
 
 namespace ypdf::parser {
 
@@ -99,14 +102,19 @@ bool angular_string(Iterator, Iterator &iter, Iterator last, ast::string_t &attr
     ast::string_t s(1U, *iter++);
 
     for (; iter != last; ++iter) {
-        const int c = *iter;
+        const char c = *iter;
 
-        if (std::isxdigit(c)) {
+        //
+        // Whitespace between hex digits is allowed and ignored (PDF 7.3.4.3).
+        //
+        if (is_space(c))
+            continue;
+
+        if (std::isxdigit((unsigned char)c)) {
             s += c;
         } else if (c == '>') {
-            ++iter;
-
             s += c;
+            ++iter;
             attr = std::move(s);
 
             return true;
