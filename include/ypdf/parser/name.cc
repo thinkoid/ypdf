@@ -8,23 +8,32 @@ namespace ypdf::parser {
 template< typename Iterator >
 bool name(Iterator first, Iterator &iter, Iterator last, ast::name_t &attr)
 {
+    auto hexval = [](unsigned char c) -> int {
+        if ('0' <= c && c <= '9') return c - '0';
+        if ('a' <= c && c <= 'f') return c - 'a' + 10;
+        if ('A' <= c && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+
     if (iter != last && *iter == '/') {
         std::stringstream ss;
         ss << *iter;
 
         for (++iter; iter != last && *iter; ++iter) {
             if (*iter == '#') {
-                ss << *iter;
+                //
+                // #xx is a hex-escaped byte -- decode it, so e.g. /A and /#41
+                // yield the same name (they were stored raw -> compared unequal).
+                //
+                int hi, lo;
 
-                if (++iter == last || !std::isxdigit(*iter))
+                if (++iter == last || (hi = hexval(*iter)) < 0)
                     return false;
 
-                ss << *iter;
-
-                if (++iter == last || !std::isxdigit(*iter))
+                if (++iter == last || (lo = hexval(*iter)) < 0)
                     return false;
 
-                ss << *iter;
+                ss << char((hi << 4) | lo);
             } else if (is_regular(*iter)) {
                 ss << *iter;
             } else {

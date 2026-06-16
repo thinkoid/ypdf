@@ -47,4 +47,25 @@ BOOST_DATA_TEST_CASE(name, data::make (dataset), s, n, b)
     BOOST_TEST (n == std::distance (first, iter));
 }
 
+//
+// #xx is a hex-escaped byte: it must DECODE, so that /A and /#41 are the same
+// name (they were stored raw and compared unequal).
+//
+static const std::vector< std::tuple< std::string, std::string > >
+decode_dataset {
+    {  "/A",       "/A"    }, // 0  plain
+    {  "/#41",     "/A"    }, // 1  #41 -> 'A'   (was "/#41")
+    {  "/Ty#70e",  "/Type" }, // 2  #70 -> 'p'
+    {  "/a#20b",   "/a b"  }, // 3  #20 -> space (escaped)
+};
+
+BOOST_DATA_TEST_CASE(decode_, data::make (decode_dataset), s, decoded)
+{
+    auto first = s.begin (), iter = first, last = s.end ();
+
+    ast::name_t attr;
+    BOOST_TEST (ypdf::parser::name (first, iter, last, attr));
+    BOOST_TEST (attr == decoded);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
