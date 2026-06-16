@@ -31,6 +31,7 @@ stream_dataset {
     { "stream\nendstream",              "",      true  }, // zero-length (was: ran to EOF)
     { "stream\r\nendstream",            "",      true  }, // zero-length, CRLF
     { "stream\nhello",                  "",      false }, // unterminated -> reject
+    { "xyz",                            "",      false }, // no "stream" keyword -> reject
 };
 
 BOOST_DATA_TEST_CASE(stream_, data::make(stream_dataset), s, dat, success)
