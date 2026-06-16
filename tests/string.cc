@@ -63,4 +63,30 @@ BOOST_DATA_TEST_CASE(string_, data::make (dataset), s, v, b)
     BOOST_TEST (v.size () == std::distance (first, iter));
 }
 
+//
+// Escape handling stores the lexeme RAW (undecoded): octal \ddd consumes up to
+// three digits; an unknown escape keeps the backslash and copies the char ONCE.
+// (The old default doubled an unknown escape char and leaked octal digits.)
+//
+static const std::vector< std::tuple< std::string, std::string > >
+escape_dataset {
+    {  "(\\n)",     "(\\n)"   }, // 0  named escape
+    {  "(\\z)",     "(\\z)"   }, // 1  unknown escape -- was "(\\zz)"
+    {  "(\\1)",     "(\\1)"   }, // 2  1-digit octal
+    {  "(\\12)",    "(\\12)"  }, // 3  2-digit octal
+    {  "(\\101)",   "(\\101)" }, // 4  3-digit octal
+    {  "(a\\)b)",   "(a\\)b)" }, // 5  escaped ) does not close
+};
+
+BOOST_DATA_TEST_CASE(escape_, data::make (escape_dataset), s, raw)
+{
+    using namespace ypdf::parser;
+
+    auto first = s.begin (), iter = first, last = s.end ();
+
+    ast::string_t attr;
+    BOOST_TEST (ypdf::parser::string_ (first, iter, last, attr));
+    BOOST_TEST (attr == raw);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

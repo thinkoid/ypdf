@@ -70,16 +70,24 @@ bool parenthesized_string(Iterator first, Iterator &iter, Iterator last,
                 break;
 
             default:
-                s += *iter;
-
+                //
+                // Octal escape \ddd (1-3 digits) or an unknown escape.  The
+                // lexeme is stored raw (undecoded), so copy the bytes and
+                // advance past them.  The old condition `*iter < '0' && '7' <
+                // *iter` was impossible -> trailing octal digits leaked to the
+                // outer loop and an unknown escape char was appended twice.
+                //
                 if ('0' <= *iter && *iter <= '7') {
-                    if (++iter != last && *iter < '0' && '7' < *iter) {
-                        s += *iter;
+                    s += *iter++;
 
-                        if (++iter != last && *iter < '0' && '7' < *iter) {
-                            s += *iter;
-                        }
+                    if (iter != last && '0' <= *iter && *iter <= '7') {
+                        s += *iter++;
+
+                        if (iter != last && '0' <= *iter && *iter <= '7')
+                            s += *iter++;
                     }
+                } else {
+                    s += *iter++;
                 }
 
                 break;
