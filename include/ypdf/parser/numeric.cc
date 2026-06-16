@@ -37,7 +37,7 @@ template< typename Iterator >
 bool digit(Iterator, Iterator &iter, Iterator last, int &attr)
 {
     if (iter != last) {
-        if (std::isdigit(*iter)) {
+        if (std::isdigit((unsigned char)*iter)) {
             return attr = *iter++ - '0', true;
         }
     }
@@ -57,7 +57,7 @@ int_(Iterator first, Iterator &iter, Iterator last, T &attr)
 
         bool empty = true;
 
-        for (; iter != last && std::isdigit(*iter); ++iter, empty = false)
+        for (; iter != last && std::isdigit((unsigned char)*iter); ++iter, empty = false)
             ss << *iter;
 
         if (!empty) {
@@ -90,7 +90,7 @@ bool double_(Iterator first, Iterator &iter, Iterator last, double &attr)
         //
         // Consume digits leading to decimal point:
         //
-        for (; iter != last && std::isdigit(*iter); ++iter, empty = false)
+        for (; iter != last && std::isdigit((unsigned char)*iter); ++iter, empty = false)
             ss << *iter;
 
         // Expect a decimal point, required by format:
@@ -103,7 +103,7 @@ bool double_(Iterator first, Iterator &iter, Iterator last, double &attr)
         //
         // Consume trailing digits, if any:
         //
-        for (; iter != last && std::isdigit(*iter); ++iter, empty = false)
+        for (; iter != last && std::isdigit((unsigned char)*iter); ++iter, empty = false)
             ss << *iter;
 
         //
@@ -120,7 +120,7 @@ bool double_(Iterator first, Iterator &iter, Iterator last, double &attr)
             //
             // Consume trailing digits, if any:
             //
-            for (; iter != last && std::isdigit(*iter); ++iter, empty = false)
+            for (; iter != last && std::isdigit((unsigned char)*iter); ++iter, empty = false)
                 ss << *iter;
         }
 

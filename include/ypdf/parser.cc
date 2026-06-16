@@ -22,6 +22,12 @@ bool parse(Iterator first, Iterator &iter, Iterator last,
         return false;
     }
 
+    // A malformed startxref offset must not seek past the buffer.
+    if (off < 0 || off > std::distance(first, last)) {
+        expected(first, start, iter, last, "startxref offset in range");
+        return false;
+    }
+
     iter = first;
     std::advance(iter, off);
 
@@ -94,7 +100,7 @@ bool parse(Iterator first, Iterator &iter, Iterator last,
         } break;
 
         default:
-            if (std::isdigit(*iter)) {
+            if (std::isdigit((unsigned char)*iter)) {
                 ast::iobj_t iobj_;
 
                 if (!iobj(first, iter, last, iobj_)) {
