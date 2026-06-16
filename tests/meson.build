@@ -13,6 +13,7 @@ templates = [
     'obj',
     'ref',
     'skip',
+    'stream',
     'string',
     'xref' ]
 

@@ -14,10 +14,20 @@ bool streambuf_(Iterator first, Iterator &iter, Iterator last,
 
     for (; iter != last; ++iter) {
         {
-            // TODO: eval
             YPDF_ITERATOR_GUARD(iter);
 
-            if (eol(first, iter, last) && lit(first, iter, last, "endstream")) {
+            //
+            // The EOL before "endstream" is PDF syntax, not stream data, and is
+            // optional -- consume it if present, then terminate on "endstream".
+            // (A zero-length stream is "stream\nendstream": the only EOL was
+            // already eaten by stream_, so requiring one here swallowed
+            // "endstream" as data and ran to EOF.)  The linear sweep can't
+            // resolve an indirect /Length, so "endstream" is the terminator;
+            // /Length-authoritative decoding is the xref path's job.
+            //
+            eol(first, iter, last);
+
+            if (lit(first, iter, last, "endstream")) {
                 attr = std::move(str);
                 YPDF_PARSE_SUCCESS;
             }
