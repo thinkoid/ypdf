@@ -16,18 +16,22 @@ bool array(Iterator first, Iterator &iter, Iterator last, ast::array_t &attr)
     if (lit(first, iter, last, '[')) {
         skipws(first, iter, last);
 
-        for (; iter != last && !lit(first, iter, last, ']');) {
+        for (; iter != last;) {
+            //
+            // Closing ']' is the only success path -- otherwise an array that
+            // runs off the end (no ']') would be wrongly accepted.
+            //
+            if (lit(first, iter, last, ']'))
+                return attr = std::move(arr), true;
+
             ast::obj_t elem;
 
-            if (obj(first, iter, last, elem))
-                arr.emplace_back(std::move(elem));
-            else
+            if (!obj(first, iter, last, elem))
                 return false;
 
+            arr.emplace_back(std::move(elem));
             skipws(first, iter, last);
         }
-
-        return attr = std::move(arr), true;
     }
 
     return false;

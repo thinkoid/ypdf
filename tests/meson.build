@@ -1,4 +1,5 @@
 templates = [
+    'array',
     'ascii85_input_test',
     'ascii85_output_test',
     'asciihex_input_test',
