@@ -13,6 +13,7 @@ ccittfax_dep = dependency('ccittfax')
 subdir('include')
 subdir('src')
 subdir('examples')
+subdir('tools')
 subdir('tests')
 
 pkg_mod = import('pkgconfig')
