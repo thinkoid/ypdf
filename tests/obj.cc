@@ -56,6 +56,7 @@ int_dataset {
     { "-5",  -5,  true,  true  },
     { "5.",   0,  true,  false },
     { "5 ",   5,  true,  true  },
+    { "9999999999", 2147483647, true, true }, // > INT_MAX -> clamp, not wrap
 };
 
 BOOST_DATA_TEST_CASE(int_, data::make (int_dataset), s, n, success, valid) {

@@ -6,6 +6,7 @@
 #include <ypdf/parser/numeric.hh>
 #include <ypdf/parser/skip.hh>
 
+#include <limits>
 #include <string>
 
 namespace ypdf::parser {
@@ -61,12 +62,21 @@ int_(Iterator first, Iterator &iter, Iterator last, T &attr)
             ss << *iter;
 
         if (!empty) {
+            long long v;
             try {
-                return attr = std::stol(ss.str()), true;
+                v = std::stoll(ss.str());
+            } catch (const std::out_of_range &) {
+                v = ss.str()[0] == '-'
+                        ? std::numeric_limits< long long >::min()
+                        : std::numeric_limits< long long >::max();
             }
-            catch(const std::out_of_range &) {
-                return attr = static_cast< T >(std::stod(ss.str())), true;
-            }
+            // Clamp into T's range rather than silently truncating a value that
+            // fits long but not T (e.g. a huge /Length into an int).
+            if (v > (long long)std::numeric_limits< T >::max())
+                v = std::numeric_limits< T >::max();
+            else if (v < (long long)std::numeric_limits< T >::min())
+                v = std::numeric_limits< T >::min();
+            return attr = static_cast< T >(v), true;
         }
     }
 
