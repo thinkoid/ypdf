@@ -92,7 +92,8 @@ int_dataset {
     { "+1\r", 2,  true,     1 },
     { "-1\t", 2,  true,    -1 },
     { "+1\b", 2,  true,     1 },
-    { "-1\f", 2,  true,    -1 }
+    { "-1\f", 2,  true,    -1 },
+    { "9999999999", 10, false, 0 } // > INT_MAX -> reject, do not clamp
 };
 
 BOOST_DATA_TEST_CASE(int_, data::make (int_dataset), s, n, b, val)

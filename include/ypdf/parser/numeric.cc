@@ -68,16 +68,16 @@ int_(Iterator first, Iterator &iter, Iterator last, T &attr, error_ctx_t &err)
             try {
                 v = std::stoll(ss.str());
             } catch (const std::out_of_range &) {
-                v = ss.str()[0] == '-'
-                        ? std::numeric_limits< long long >::min()
-                        : std::numeric_limits< long long >::max();
+                // Too large even for long long -- a malformed value, not a
+                // number we can faithfully represent.  Reject it rather than
+                // clamp it into a plausible-looking object number/offset/length.
+                return fail(first, iter, err, "integer (out of range)");
             }
-            // Clamp into T's range rather than silently truncating a value that
-            // fits long but not T (e.g. a huge /Length into an int).
-            if (v > (long long)std::numeric_limits< T >::max())
-                v = std::numeric_limits< T >::max();
-            else if (v < (long long)std::numeric_limits< T >::min())
-                v = std::numeric_limits< T >::min();
+            // Likewise reject a value that fits long long but not T, rather than
+            // silently truncating it (e.g. a huge /Length into an int).
+            if (v > (long long)std::numeric_limits< T >::max() ||
+                v < (long long)std::numeric_limits< T >::min())
+                return fail(first, iter, err, "integer (out of range)");
             return attr = static_cast< T >(v), true;
         }
     }

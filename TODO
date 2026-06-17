@@ -36,13 +36,17 @@
     a partial match -- the contract is "a failed match leaves the iterator
     untouched", enforced by the API itself.
 
-- [ ] Reject integer overflow instead of silently clamping it.
+- [X] Reject integer overflow instead of silently clamping it.
   - Source: =include/ypdf/parser/numeric.cc:49-84=
   - =std::stoll= overflow is converted to =LLONG_MIN= or =LLONG_MAX= at
     lines 66-72.
   - The value is then clamped again to the destination type at lines 73-79.
   - Malformed values therefore become valid but incorrect object numbers,
     generations, lengths, offsets, sizes, or array entries.
+  - DONE: =std::stoll= out-of-range and values outside =T='s range are now a
+    parse failure, not a clamp.  Validated by the Isartor PDF/A case
+    =ISARTOR_6-1-12-t01-fail-d.pdf= ("integer value in dictionary larger than
+    2^31-1"), which ypdf now correctly rejects (xpdf clamps it).
 
 - [ ] Handle floating-point conversion overflow as a parse failure.
   - Source: =include/ypdf/parser/numeric.cc:86-142=
