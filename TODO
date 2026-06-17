@@ -106,9 +106,11 @@
     indirect =/Length= and therefore uses =endstream= as the terminator.
   - This should be a recovery strategy, not the normal correctness path.
 
-- [ ] Remove the duplicated include.
+- [X] Remove the duplicated include.
   - Source: =include/ypdf/parser/iobj.cc:4-5=
   - =<ypdf/parser/iobj.hh>= is included twice.
+  - DONE: already removed during the error-context work; a single
+    =#include <ypdf/parser/iobj.hh>= now remains at =iobj.cc:5=. (stale item)
 
 * Cross-reference traversal
 
@@ -211,11 +213,17 @@
   - This overlaps the concrete consuming-failure defect above, but also
     requires an explicit project-wide contract.
 
-- [ ] Investigate a richer parse result than =bool=.
-  - Preserve the caller position on failure.
-  - Preserve the farthest error position for diagnostics.
-  - Unify ordinary parse failure, malformed-input errors, and exceptional
+- [-] Investigate a richer parse result than =bool=.
+  - [X] Preserve the caller position on failure.
+    - DONE (pre-existing): =iterator_guard_t= (=YPDF_ITERATOR_GUARD=) restores
+      the iterator on backtracking; =include/ypdf/parser/iterator_guard.hh=.
+  - [X] Preserve the farthest error position for diagnostics.
+    - DONE: =error_ctx_t= threads the furthest leaf-failure offset + label
+      (furthest-wins); =include/ypdf/parser/error.hh=, commit e8295a0.
+  - [ ] Unify ordinary parse failure, malformed-input errors, and exceptional
     failures under one coherent interface.
+    - STILL OPEN: addressed incrementally below (xref assertions and
+      decompression exceptions -> parse failures).
   - Keep this as an investigation item rather than a committed rewrite.
 
 * AST representation investigations
