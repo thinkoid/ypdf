@@ -59,29 +59,35 @@
 
 * Whitespace and comments
 
-- [ ] Treat comments as whitespace consistently inside arrays.
+- [X] Treat comments as whitespace consistently inside arrays.
   - Source: =include/ypdf/parser/array.cc:11-38=
   - The parser calls only =skipws()= after =[= and after each element.
   - A legal PDF comment between array elements is therefore rejected.
+  - DONE: array separators now use =trivia()=.
 
-- [ ] Allow any sequence of whitespace and comments inside dictionaries.
+- [X] Allow any sequence of whitespace and comments inside dictionaries.
   - Source: =include/ypdf/parser/dict.cc:29-69=
   - The parser performs =skipws(); comment(); skipws()= only once at
     lines 33-36 and 61-64.
   - Consecutive comments are not consumed as general PDF whitespace.
+  - DONE: dictionary separators and the name/value gap now use =trivia()=.
 
-- [ ] Allow comments wherever whitespace is legal in indirect objects.
+- [X] Allow comments wherever whitespace is legal in indirect objects.
   - Source: =include/ypdf/parser/iobj.cc:17-55=
   - As in dictionaries, only one comment is consumed per separator at
     lines 30-31 and 52-53.
   - Comments are also not accepted between the object number, generation,
     =obj= keyword, and body wherever the grammar permits whitespace.
+  - DONE: every inter-token gap in =iobj= (num/gen/obj/body) now uses
+    =trivia()=.
 
-- [ ] Replace the repeated whitespace/comment sequences with one looping
+- [X] Replace the repeated whitespace/comment sequences with one looping
   trivia parser.
   - Current whitespace parser: =include/ypdf/parser/skip.cc:9-20=
   - Current comment parser: =include/ypdf/parser/comment.cc:12-23=
   - This is the underlying cause of the inconsistent behavior above.
+  - DONE: new =trivia()= (=include/ypdf/parser/trivia.hh=) loops skipws+comment
+    to fixpoint; array/dict/iobj now call it instead of ad-hoc sequences.
 
 * Indirect objects and streams
 

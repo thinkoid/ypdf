@@ -4,7 +4,7 @@
 #include <ypdf/parser/error.hh>
 #include <ypdf/parser/iobj.hh>
 #include <ypdf/parser/obj.hh>
-#include <ypdf/parser/skip.hh>
+#include <ypdf/parser/trivia.hh>
 #include <ypdf/parser/stream.hh>
 
 namespace ypdf::parser {
@@ -17,19 +17,16 @@ bool iobj(Iterator first, Iterator &iter, Iterator last, ast::iobj_t &attr,
 
     int num;
     if (int_(first, iter, last, num, err)) {
-        skipws(first, iter, last);
+        trivia(first, iter, last);
 
         int gen = 0;
         if (int_(first, iter, last, gen, err)) {
-            skipws(first, iter, last);
+            trivia(first, iter, last);
 
             if (keyword(first, iter, last, "obj")) {
-                skipws(first, iter, last);
+                trivia(first, iter, last);
 
                 ast::array_t subobjs;
-
-                skipws(first, iter, last);
-                comment(first, iter, last);
 
                 for (; iter != last;) {
                     if (keyword(first, iter, last, "endobj")) {
@@ -48,8 +45,7 @@ bool iobj(Iterator first, Iterator &iter, Iterator last, ast::iobj_t &attr,
 
                     subobjs.emplace_back(std::move(subobj));
 
-                    skipws(first, iter, last);
-                    comment(first, iter, last);
+                    trivia(first, iter, last);
                 }
             }
         }

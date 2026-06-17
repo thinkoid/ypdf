@@ -30,6 +30,10 @@ array_dataset {
     { "[[1 2] 3]",        2,  true  },
     { "[/A /B /C]",       3,  true  },
 
+    // Comments are whitespace: legal between '[' and elements (trivia).
+    { "[%c\n1 2 3]",      3,  true  },
+    { "[1 %c\n2 %c\n3]",  3,  true  },
+
     //
     // Unterminated arrays must be REJECTED.  The closing ']' is required, just
     // as dictionary parsing requires '>>'.  These currently fail: array()

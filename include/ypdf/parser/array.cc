@@ -5,7 +5,7 @@
 #include <ypdf/parser/error.hh>
 #include <ypdf/parser/lit.hh>
 #include <ypdf/parser/obj.hh>
-#include <ypdf/parser/skip.hh>
+#include <ypdf/parser/trivia.hh>
 
 namespace ypdf::parser {
 
@@ -16,7 +16,7 @@ bool array(Iterator first, Iterator &iter, Iterator last, ast::array_t &attr,
     ast::array_t arr;
 
     if (lit(first, iter, last, '[')) {
-        skipws(first, iter, last);
+        trivia(first, iter, last);
 
         for (; iter != last;) {
             //
@@ -32,7 +32,7 @@ bool array(Iterator first, Iterator &iter, Iterator last, ast::array_t &attr,
                 return false;
 
             arr.emplace_back(std::move(elem));
-            skipws(first, iter, last);
+            trivia(first, iter, last);
         }
     }
 
