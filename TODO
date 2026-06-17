@@ -285,13 +285,16 @@
 - [ ] Investigate storing decoded semantic values alongside raw PDF spellings
   for names and strings.
 
-- [ ] Ensure escaped PDF names work in semantic lookup.
+- [X] Ensure escaped PDF names work in semantic lookup.
   - =name()= preserves the leading slash and =#xx= escape spelling verbatim:
     =include/ypdf/parser/name.cc:9-35=
   - Filter dispatch compares names against literal spellings such as
     =/FlateDecode=:
     =include/ypdf/parser/xrefstm.cc:84-104=
   - Equivalent escaped spellings may therefore fail semantic comparison.
+  - DONE (already implemented; item was stale): =name()= decodes =#xx= at parse
+    time, so =/Fl#61teDecode= is stored as =/FlateDecode= and compares equal.
+    Added a regression case for the escaped filter name.
 
 * Design constraints
 

@@ -58,6 +58,7 @@ decode_dataset {
     {  "/#41",     "/A"    }, // 1  #41 -> 'A'   (was "/#41")
     {  "/Ty#70e",  "/Type" }, // 2  #70 -> 'p'
     {  "/a#20b",   "/a b"  }, // 3  #20 -> space (escaped)
+    {  "/Fl#61teDecode", "/FlateDecode" }, // 4  escaped filter name -> matches
 };
 
 BOOST_DATA_TEST_CASE(decode_, data::make (decode_dataset), s, decoded)
