@@ -166,27 +166,33 @@
     beyond INT_MAX is rejected at parse time (see the integer-overflow item);
     widening =obj_t='s integer is a separate AST change, out of scope here.
 
-- [ ] Validate xref-stream dictionary shapes instead of relying on unchecked
+- [X] Validate xref-stream dictionary shapes instead of relying on unchecked
   conversions.
   - =/W= conversion: =include/ypdf/parser/xrefstm.cc:46-63,110-113=
   - =/Index= conversion: =include/ypdf/parser/xrefstm.cc:115-121=
   - The code assumes the arrays have exact tuple-compatible lengths and then
     calls =front()= for =/W= without checking for an empty result.
+  - DONE: =/W= must be an array of >= 3 widths; =/Index= must be an array of
+    pairs; both checked before any =front()=/conversion.
 
-- [ ] Reject invalid xref-stream field widths in normal code paths.
+- [X] Reject invalid xref-stream field widths in normal code paths.
   - Source: =include/ypdf/parser/xrefstm.cc:123-140=
   - Widths are signed =int= values.
   - Negative widths bypass the intended countdown logic and can produce an
     unbounded read loop.
   - The required second width is guarded only by =ASSERT(b)= at line 139.
+  - DONE: each width is constrained to =[0, 8]=; the mandatory field-2 width
+    must be positive -- both are parse errors, not assertions.
 
-- [ ] Prevent integer overflow while decoding xref-stream fields.
+- [X] Prevent integer overflow while decoding xref-stream fields.
   - Source: =include/ypdf/parser/xrefstm.cc:123-134=
   - Decoded bytes are accumulated into =unsigned=, then returned as =int=.
   - Field widths greater than the host integer width overflow during shifting,
     and values above =INT_MAX= are implementation-defined on conversion.
+  - DONE: accumulate into =unsigned long long= (width <= 8 guarantees no shift
+    overflow) and return =long long=; offsets keep full range into =off_t=.
 
-- [ ] Replace assertions on document-controlled xref data with parse errors.
+- [X] Replace assertions on document-controlled xref data with parse errors.
   - Unsupported scalar/array shape:
     =include/ypdf/parser/xrefstm.cc:65-82=
   - Required field width: =include/ypdf/parser/xrefstm.cc:136-140=
@@ -196,18 +202,25 @@
   - Required dictionary-plus-stream indirect-object layout:
     =include/ypdf/parser/xrefstm.cc:217-229=
   - These are properties of untrusted input, not internal invariants.
+  - DONE: every such =ASSERT= is now a =bad_xref_stream= thrown in the decode
+    and converted to a parse failure at the =xrefstm()= boundary; the
+    dict+stream layout is checked with =fail()= directly.
 
-- [ ] Validate =/Index= values before iterating.
+- [X] Validate =/Index= values before iterating.
   - Source: =include/ypdf/parser/xrefstm.cc:115-121,136-184,197-209=
   - Negative starts or lengths are accepted as =int=.
   - A negative length makes =for (...; len; ... --len)= non-terminating until
     signed overflow, while negative object numbers can be synthesized.
+  - DONE: =/Index= start and count must both be >= 0, checked before the entry
+    loop runs.
 
-- [ ] Validate the total decoded xref-stream byte count.
+- [X] Validate the total decoded xref-stream byte count.
   - Source: =include/ypdf/parser/xrefstm.cc:197-209=
   - Entries are read according to =/W= and =/Index=, but trailing decoded bytes
     are not rejected and consistency with the stream data length is not
     checked.
+  - DONE: after the declared entries are read, a non-EOF decoded stream (extra
+    trailing bytes) is rejected.
 
 - [ ] Add the xref stream's own entry to the resulting catalog when required.
   - Source: =include/ypdf/parser/xrefstm.cc:231-232=
@@ -216,19 +229,27 @@
 
 * Error handling and resource safety
 
-- [ ] Convert decompression and unsupported-filter failures into parser errors
+- [X] Convert decompression and unsupported-filter failures into parser errors
   with source context.
   - Source: =include/ypdf/parser/xrefstm.cc:84-108=
   - Unsupported filters throw =std::runtime_error= at line 102.
   - Decompressor construction and reads can also throw through the parser API.
+  - DONE: an unsupported filter raises =bad_xref_stream=; any decode-time
+    exception (zlib, etc.) is caught at the =xrefstm()= boundary and reported
+    as a parse failure rather than propagating.
 
-- [ ] Avoid mixing =bool=-based parsing, assertions, and uncaught exceptions as
+- [X] Avoid mixing =bool=-based parsing, assertions, and uncaught exceptions as
   three unrelated failure channels.
   - Boolean parser failures are used throughout the recognizers.
   - Assertions occur in =include/ypdf/parser/xrefstm.cc=.
   - Runtime exceptions occur in =include/ypdf/parser/numeric.cc:66-79= and
     =include/ypdf/parser/xrefstm.cc:84-134=.
   - Callers cannot handle malformed input through one coherent interface.
+  - DONE: the parser API now presents one channel -- =bool= + =error_ctx_t=.
+    numeric overflow no longer throws; xref-stream assertions/exceptions are
+    contained and converted to parse failures at the decode boundary.  (Within
+    the xref-stream decoder, =bad_xref_stream= is used as local control flow and
+    never escapes.)
 
 * Parser API and diagnostics investigations
 

@@ -9,6 +9,8 @@
 
 #include <ypdf/stream.hh>
 
+#include <exception>
+
 #include <range/v3/algorithm/copy.hpp>
 #include <range/v3/iterator/insert_iterators.hpp>
 #include <range/v3/range/conversion.hpp>
@@ -22,6 +24,15 @@
 
 namespace ypdf::parser {
 namespace detail {
+
+// Raised for malformed xref-stream data (widths, shapes, counts, entry types).
+// Carries a static label and is caught at the xrefstm() boundary, where it is
+// turned into an ordinary parse failure -- so document-controlled data never
+// trips an assertion or lets an exception escape the parser.
+struct bad_xref_stream
+{
+    const char *what;
+};
 
 template< typename Rng, size_t... I >
 auto to_tuple_fn(Rng &&rng, std::index_sequence< I... >)
@@ -75,7 +86,7 @@ template< typename T > inline auto to_array(const ast::obj_t &obj)
     } else if (ast::is< T >(obj)) {
         xs.push_back(ast::as< T >(obj));
     } else {
-        ASSERT(0);
+        throw bad_xref_stream{ "xref stream /Filter has unexpected shape" };
     }
 
     return xs;
@@ -99,7 +110,7 @@ inline auto make_filtering_istream(const ast::dict_t &dict)
             } else if (filter == "/DCTDecode") {
                 ptr->push(iostreams::dct_input_filter_t());
             } else {
-                throw std::runtime_error("unsupported filter");
+                throw bad_xref_stream{ "unsupported xref-stream filter" };
             }
         }
     }
@@ -109,39 +120,75 @@ inline auto make_filtering_istream(const ast::dict_t &dict)
 
 inline auto xrefstm_W(const ast::dict_t &dict) -> std::tuple< int, int, int >
 {
-    return to_tuple_array< int, 3 >(dict.at("/W")).front();
+    // /W is required: exactly three non-negative field widths.
+    if (!dict.has("/W") || !ast::is< ast::array_t >(dict.at("/W")))
+        throw bad_xref_stream{ "xref stream /W must be an array" };
+
+    const auto &w = ast::as< ast::array_t >(dict.at("/W"));
+
+    if (w.size() < 3)
+        throw bad_xref_stream{ "xref stream /W needs three field widths" };
+
+    const auto [a, b, c] = to_tuple_array< int, 3 >(dict.at("/W")).front();
+
+    // Widths are signed in the AST; reject negatives (which would defeat the
+    // countdown in xrefstm_get) and absurd widths (overflow on shift).
+    if (a < 0 || b < 0 || c < 0 || a > 8 || b > 8 || c > 8)
+        throw bad_xref_stream{ "xref stream /W field width out of range" };
+
+    return { a, b, c };
 }
 
 inline auto xrefstm_Index(const ast::dict_t &dict, size_t default_size)
     -> std::vector< std::tuple< int, int > >
 {
-    return dict.has("/Index") ?
-               to_tuple_array< int, 2 >(dict.at("/Index")) :
-               std::vector< std::tuple< int, int > >{ { 0, default_size } };
+    if (!dict.has("/Index"))
+        return { { 0, int(default_size) } };
+
+    if (!ast::is< ast::array_t >(dict.at("/Index")) ||
+        ast::as< ast::array_t >(dict.at("/Index")).size() % 2)
+        throw bad_xref_stream{ "xref stream /Index must be an array of pairs" };
+
+    auto index = to_tuple_array< int, 2 >(dict.at("/Index"));
+
+    // Each subsection is (first-object-number, count); both must be >= 0.  A
+    // negative count would make the entry loop run until signed overflow, and a
+    // negative start would synthesise negative object numbers.
+    for (const auto &[start, len] : index)
+        if (start < 0 || len < 0)
+            throw bad_xref_stream{ "xref stream /Index has a negative value" };
+
+    return index;
 }
 
-inline int xrefstm_get(::boost::iostreams::filtering_istream &stream, int w)
+inline long long xrefstm_get(::boost::iostreams::filtering_istream &stream,
+                             int w)
 {
-    unsigned n = 0;
+    // Accumulate into 64 bits; w is already validated to [0, 8] so no shift
+    // overflow, and the result is returned widened (offsets can exceed INT_MAX).
+    unsigned long long n = 0;
 
     for (int c; w && EOF != (c = stream.get()); --w)
         n = (n << 8) | ((unsigned)c & 0xff);
 
     if (w)
-        throw std::runtime_error("unexpected xrefstm end");
+        throw bad_xref_stream{ "truncated xref stream" };
 
-    return n;
+    return (long long)n;
 }
 
 inline auto xrefstm_block(::boost::iostreams::filtering_istream &stream,
                           int start, int len, int a, int b, int c)
 {
-    ASSERT(b);
+    // Field 2 (offset / object-stream number) is mandatory; without it an entry
+    // carries no location.
+    if (b <= 0)
+        throw bad_xref_stream{ "xref stream needs a positive field-2 width" };
 
     std::vector< ast::xref_t > xrefs_;
 
     for (int i = start; len; ++i, --len) {
-        int x = 1, y = 0, z = 0;
+        long long x = 1, y = 0, z = 0;
 
         if (a)
             x = xrefstm_get(stream, a);
@@ -153,7 +200,7 @@ inline auto xrefstm_block(::boost::iostreams::filtering_istream &stream,
             if (c)
                 z = xrefstm_get(stream, c);
 
-            xrefs_.emplace_back(ast::free_xref_t{ i, z });
+            xrefs_.emplace_back(ast::free_xref_t{ { i, int(z) } });
             break;
 
         case 1:
@@ -162,22 +209,21 @@ inline auto xrefstm_block(::boost::iostreams::filtering_istream &stream,
             if (c)
                 z = xrefstm_get(stream, c);
 
-            xrefs_.emplace_back(ast::basic_xref_t{ { i, z }, y });
+            xrefs_.emplace_back(ast::basic_xref_t{ { i, int(z) }, off_t(y) });
             break;
 
         case 2:
-            ASSERT(b);
             y = xrefstm_get(stream, b);
 
             if (c)
                 z = xrefstm_get(stream, c);
 
             xrefs_.emplace_back(
-                ast::stream_xref_t{ { i, 0 }, { y, 0 }, size_t(z) });
+                ast::stream_xref_t{ { i, 0 }, { int(y), 0 }, size_t(z) });
             break;
 
         default:
-            ASSERT(0);
+            throw bad_xref_stream{ "unknown xref-stream entry type" };
         }
     }
 
@@ -188,11 +234,17 @@ inline auto xrefstm_xrefs(const ast::dict_t &dict, const ast::stream_t &stream)
 {
     std::vector< ast::xref_t > xrefs_;
 
-    const auto &name = as< ast::name_t >(dict.at("/Type"));
-    ASSERT(name == "/XRef");
+    // /Type /XRef and a positive /Size are required by the spec; these are
+    // properties of untrusted input, so reject rather than assert.
+    if (!dict.has("/Type") || !ast::is< ast::name_t >(dict.at("/Type")) ||
+        as< ast::name_t >(dict.at("/Type")) != "/XRef")
+        throw bad_xref_stream{ "xref stream missing /Type /XRef" };
+
+    if (!dict.has("/Size") || !ast::is< int >(dict.at("/Size")) ||
+        as< int >(dict.at("/Size")) <= 0)
+        throw bad_xref_stream{ "xref stream needs a positive /Size" };
 
     const int size = as< int >(dict.at("/Size"));
-    ASSERT(0 < size);
 
     const auto [a, b, c] = xrefstm_W(dict);
     const auto index = xrefstm_Index(dict, size);
@@ -207,6 +259,12 @@ inline auto xrefstm_xrefs(const ast::dict_t &dict, const ast::stream_t &stream)
             const auto block = xrefstm_block(*ptr, start, len, a, b, c);
             xrefs_.insert(xrefs_.end(), block.begin(), block.end());
         }
+
+        // The /W * /Index geometry must account for the whole decoded stream:
+        // a surplus of trailing bytes means the declared shape disagrees with
+        // the data.
+        if (ptr->get() != EOF)
+            throw bad_xref_stream{ "xref stream has trailing bytes" };
     }
 
     return xrefs_;
@@ -223,13 +281,26 @@ bool xrefstm(Iterator first, Iterator &iter, Iterator last,
     if (!iobj(first, iter, last, iobj_, err))
         return false;
 
-    ASSERT(2 == ast::as< ast::array_t >(iobj_.obj).size());
+    // An xref stream's body is a dictionary followed by its stream data.
+    if (!ast::is< ast::array_t >(iobj_.obj) ||
+        2 != ast::as< ast::array_t >(iobj_.obj).size() ||
+        !ast::is< ast::dict_t >(iobj_.obj[0]) ||
+        !ast::is< ast::stream_t >(iobj_.obj[1]))
+        return fail(first, iter, err, "xref stream (dictionary + stream)");
 
     const auto &dict = as< ast::dict_t >(iobj_.obj[0]);
     const auto &stm = as< ast::stream_t >(iobj_.obj[1]);
 
-    // TODO: the catalog is missing this cross-reference stream's reference
-    attr = detail::xrefstm_xrefs(dict, stm);
+    // Decode under one boundary: malformed shapes/widths/counts (bad_xref_stream)
+    // and decompression/filter failures both become an ordinary parse failure
+    // here, so neither an assertion nor an exception escapes the parser.
+    try {
+        attr = detail::xrefstm_xrefs(dict, stm);
+    } catch (const detail::bad_xref_stream &e) {
+        return fail(first, iter, err, e.what);
+    } catch (const std::exception &) {
+        return fail(first, iter, err, "xref stream (decode failed)");
+    }
 
     iter = last; // default: no more sections
 
