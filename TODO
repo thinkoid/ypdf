@@ -11,7 +11,7 @@
   - A header such as =%PDF-2.0= is therefore reported as version 1.0.
   - DONE: store ={ major, minor }=.
 
-- [ ] Enforce token boundaries after PDF keywords.
+- [X] Enforce token boundaries after PDF keywords.
   - Source: =include/ypdf/parser/lit.cc:9-18=
   - =lit()= succeeds immediately after matching the requested spelling and does
     not verify that the next character is a PDF delimiter or whitespace.
@@ -22,14 +22,19 @@
     - =obj= and =endobj=: =include/ypdf/parser/iobj.cc:17-55=
   - Inputs such as =trueX=, =nullify=, or =endobject= can be accepted as a
     keyword followed by unrelated text.
+  - DONE: new =keyword()= (=lit()= + trailing token-boundary check); applied to
+    booleans, =null=, =stream=, =obj=/=endobj=.
 
-- [ ] Make failed string-literal matches non-destructive, or document and
+- [X] Make failed string-literal matches non-destructive, or document and
   enforce the consuming-failure contract everywhere.
   - Source: =include/ypdf/parser/lit.cc:9-18=
   - The iterator advances through a matching prefix even when the complete
     literal does not match.
   - Some ambiguous callers protect themselves with =YPDF_ITERATOR_GUARD=, but
     the rule is not uniformly enforced by the parser API.
+  - DONE: the string =lit()= overload (and =keyword()=) now consume nothing on
+    a partial match -- the contract is "a failed match leaves the iterator
+    untouched", enforced by the API itself.
 
 - [ ] Reject integer overflow instead of silently clamping it.
   - Source: =include/ypdf/parser/numeric.cc:49-84=
@@ -205,7 +210,7 @@
 
 * Parser API and diagnostics investigations
 
-- [ ] Define and document whether a failed parser may consume input.
+- [X] Define and document whether a failed parser may consume input.
   - The string overload of =lit()= advances while matching and does not restore
     the iterator on failure:
     =include/ypdf/parser/lit.cc:9-18=
@@ -213,6 +218,8 @@
     this is not expressed by the parser API itself.
   - This overlaps the concrete consuming-failure defect above, but also
     requires an explicit project-wide contract.
+  - DONE: contract decided as "a failed parser consumes no input"; =lit()= and
+    =keyword()= now honour it directly, so leaf failures are non-destructive.
 
 - [-] Investigate a richer parse result than =bool=.
   - [X] Preserve the caller position on failure.

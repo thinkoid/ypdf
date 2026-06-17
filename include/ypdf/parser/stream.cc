@@ -48,7 +48,7 @@ bool stream_(Iterator first, Iterator &iter, Iterator last, ast::stream_t &attr,
         // TODO: eval
         YPDF_ITERATOR_GUARD(iter);
 
-        if (!lit(first, iter, last, "stream"))
+        if (!keyword(first, iter, last, "stream"))
             return fail(first, iter, err, "stream keyword");
 
         YPDF_ITERATOR_RELEASE;

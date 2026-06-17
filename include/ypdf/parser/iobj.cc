@@ -23,7 +23,7 @@ bool iobj(Iterator first, Iterator &iter, Iterator last, ast::iobj_t &attr,
         if (int_(first, iter, last, gen, err)) {
             skipws(first, iter, last);
 
-            if (lit(first, iter, last, "obj")) {
+            if (keyword(first, iter, last, "obj")) {
                 skipws(first, iter, last);
 
                 ast::array_t subobjs;
@@ -32,23 +32,21 @@ bool iobj(Iterator first, Iterator &iter, Iterator last, ast::iobj_t &attr,
                 comment(first, iter, last);
 
                 for (; iter != last;) {
-                    if (lookahead(iter, last, "endobj")) {
-                        lit(first, iter, last, "endobj");
-
+                    if (keyword(first, iter, last, "endobj")) {
                         attr = ast::iobj_t{ ast::basic_xref_t{
                                                 { num, gen },
                                                 std::distance(first, where) },
                                             ast::obj_t(std::move(subobjs)) };
 
                         return true;
-                    } else {
-                        ast::obj_t subobj;
-
-                        if (!obj(first, iter, last, subobj, err))
-                            return false;
-
-                        subobjs.emplace_back(std::move(subobj));
                     }
+
+                    ast::obj_t subobj;
+
+                    if (!obj(first, iter, last, subobj, err))
+                        return false;
+
+                    subobjs.emplace_back(std::move(subobj));
 
                     skipws(first, iter, last);
                     comment(first, iter, last);

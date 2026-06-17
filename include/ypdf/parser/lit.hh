@@ -15,6 +15,9 @@ bool lit(Iterator, Iterator &, Iterator, const std::string &);
 
 template< typename Iterator > bool lit(Iterator, Iterator &, Iterator, char);
 
+template< typename Iterator >
+bool keyword(Iterator, Iterator &, Iterator, const std::string &);
+
 } // ypdf::parser
 
 #include <ypdf/parser/lit.cc>

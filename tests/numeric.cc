@@ -22,14 +22,17 @@ BOOST_AUTO_TEST_SUITE(numeric)
 
 static const std::vector< std::tuple< std::string, size_t, bool > >
 bool_dataset {
-    { "t",       1, false },
-    { "tr",      2, false },
-    { "tru",     3, false },
+    // Partial matches consume nothing (non-destructive on failure).
+    { "t",       0, false },
+    { "tr",      0, false },
+    { "tru",     0, false },
     { "true",    4, true  },
-    { "f",       1, false },
-    { "fa",      2, false },
-    { "fal",     3, false },
-    { "fals",    4, false },
+    { "trueX",   0, false }, // no token boundary -> not a keyword
+    { "true ",   4, true  }, // whitespace boundary
+    { "f",       0, false },
+    { "fa",      0, false },
+    { "fal",     0, false },
+    { "fals",    0, false },
     { "false",   5, true  }
 };
 

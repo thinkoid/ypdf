@@ -38,13 +38,31 @@ static const std::vector< std::tuple< std::string, std::string, size_t, bool > >
 string_dataset {
     { "a",   "a",     1, true },
     { "aa",  "a",     1, true },
-    { "a",   "aa",    1, false },
-    { "aa",  "aaa",   2, false }
+    // A partial match consumes nothing (non-destructive on failure).
+    { "a",   "aa",    0, false },
+    { "aa",  "aaa",   0, false }
 };
 
 BOOST_DATA_TEST_CASE(string_, data::make (string_dataset), s, v, n, b) {
     auto first = s.begin (), iter = first, last = s.end ();
     const auto result = ypdf::parser::lit (first, iter, last, v);
+
+    BOOST_TEST (b == result);
+    BOOST_TEST (n == std::distance (first, iter));
+}
+
+static const std::vector< std::tuple< std::string, std::string, size_t, bool > >
+keyword_dataset {
+    { "true",  "true", 4, true  }, // boundary = end of input
+    { "true ", "true", 4, true  }, // boundary = whitespace
+    { "true]", "true", 4, true  }, // boundary = delimiter
+    { "trueX", "true", 0, false }, // regular char -> not a keyword
+    { "tru",   "true", 0, false }  // partial -> consumes nothing
+};
+
+BOOST_DATA_TEST_CASE(keyword_, data::make (keyword_dataset), s, v, n, b) {
+    auto first = s.begin (), iter = first, last = s.end ();
+    const auto result = ypdf::parser::keyword (first, iter, last, v);
 
     BOOST_TEST (b == result);
     BOOST_TEST (n == std::distance (first, iter));

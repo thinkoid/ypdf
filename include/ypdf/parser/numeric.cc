@@ -18,12 +18,12 @@ bool bool_(Iterator first, Iterator &iter, Iterator last, bool &b,
     if (iter != last) {
         switch (*iter) {
         case 't':
-            if (lit(first, iter, last, "true"))
+            if (keyword(first, iter, last, "true"))
                 return b = true;
             break;
 
         case 'f':
-            if (lit(first, iter, last, "false"))
+            if (keyword(first, iter, last, "false"))
                 return !(b = false);
             break;
 

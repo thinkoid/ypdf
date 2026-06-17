@@ -74,7 +74,7 @@ bool obj(Iterator first, Iterator &iter, Iterator last, ast::obj_t &attr,
         } break;
 
         case 'n':
-            if (lit(first, iter, last, "null")) {
+            if (keyword(first, iter, last, "null")) {
                 return attr = ast::null_t{}, true;
             }
 
