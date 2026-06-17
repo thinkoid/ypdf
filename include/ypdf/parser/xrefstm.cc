@@ -302,6 +302,10 @@ bool xrefstm(Iterator first, Iterator &iter, Iterator last,
         return fail(first, iter, err, "xref stream (decode failed)");
     }
 
+    // The xref stream is itself an indirect object but does not list its own
+    // entry; add it so the object can be resolved like any other.
+    attr.push_back(iobj_.xref);
+
     iter = last; // default: no more sections
 
     if (dict.has("/Prev") && ast::is< int >(dict.at("/Prev"))) {

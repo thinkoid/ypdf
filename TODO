@@ -222,10 +222,13 @@
   - DONE: after the declared entries are read, a non-EOF decoded stream (extra
     trailing bytes) is rejected.
 
-- [ ] Add the xref stream's own entry to the resulting catalog when required.
+- [X] Add the xref stream's own entry to the resulting catalog when required.
   - Source: =include/ypdf/parser/xrefstm.cc:231-232=
   - The code contains an explicit TODO noting that the catalog is missing the
     cross-reference stream's reference.
+  - DONE: =xrefstm()= appends =iobj_.xref= (its own basic entry) to the
+    section, so the xref-stream object resolves like any other.  (Oracle-neutral:
+    the linear-sweep dump never traverses the xref catalog.)
 
 * Error handling and resource safety
 
