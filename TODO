@@ -133,29 +133,38 @@
 
 * Cross-reference traversal
 
-- [ ] Bounds-check classic xref =/Prev= offsets before advancing.
+- [X] Bounds-check classic xref =/Prev= offsets before advancing.
   - Source: =include/ypdf/parser/xreftbl.cc:23-29=
   - =/Prev= is converted to =int= and passed directly to =std::advance=.
   - Negative or out-of-range values can move the iterator outside the input
     range, which is undefined behavior.
+  - DONE: seek only when =0 <= off <= distance(first, last)=, else end the
+    chain (=iter = last=); also type-checked that =/Prev= is an integer.
 
-- [ ] Bounds-check xref-stream =/Prev= offsets before advancing.
+- [X] Bounds-check xref-stream =/Prev= offsets before advancing.
   - Source: =include/ypdf/parser/xrefstm.cc:234-239=
   - The same unchecked =std::advance((iter = first), off)= pattern appears
     here.
+  - DONE: same bounds-checked seek as the classic-xref path.
 
-- [ ] Detect cycles in the =/Prev= chain.
+- [X] Detect cycles in the =/Prev= chain.
   - Source: =include/ypdf/parser.cc:34-43=
   - Xref sections repeatedly redirect =iter= to another section, but no set of
     visited offsets is maintained.
   - A cyclic =/Prev= chain can loop forever.
+  - DONE: the driver loop tracks visited section offsets in a =std::set= and
+    stops on revisit.
 
-- [ ] Use an offset-sized type for =/Prev= and xref offsets.
+- [X] Use an offset-sized type for =/Prev= and xref offsets.
   - Classic xref: =include/ypdf/parser/xreftbl.cc:26-28=
   - Xref stream: =include/ypdf/parser/xrefstm.cc:234-236=
   - Both parse =/Prev= through =int= even though the top-level =startxref=
     path uses =off_t= in =include/ypdf/parser.cc:17-32=.
   - Large valid PDFs can therefore overflow or be silently clamped.
+  - DONE: the seek arithmetic and bounds-check now use =off_t=.  Residual: a
+    dictionary integer is still stored as =int= in =obj_t=, so a =/Prev=
+    beyond INT_MAX is rejected at parse time (see the integer-overflow item);
+    widening =obj_t='s integer is a separate AST change, out of scope here.
 
 - [ ] Validate xref-stream dictionary shapes instead of relying on unchecked
   conversions.

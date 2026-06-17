@@ -231,11 +231,16 @@ bool xrefstm(Iterator first, Iterator &iter, Iterator last,
     // TODO: the catalog is missing this cross-reference stream's reference
     attr = detail::xrefstm_xrefs(dict, stm);
 
-    if (dict.has("/Prev")) {
-        const auto off = as< int >(dict.at("/Prev"));
-        std::advance((iter = first), off);
-    } else {
-        iter = last;
+    iter = last; // default: no more sections
+
+    if (dict.has("/Prev") && ast::is< int >(dict.at("/Prev"))) {
+        // Seek in off_t and bounds-check first: a negative or out-of-range
+        // /Prev must not move the iterator outside [first, last] (UB).  An
+        // out-of-range /Prev simply ends the chain.
+        const off_t off = as< int >(dict.at("/Prev"));
+
+        if (0 <= off && off <= std::distance(first, last))
+            std::advance((iter = first), off);
     }
 
     return true;

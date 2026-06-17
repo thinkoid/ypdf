@@ -5,6 +5,7 @@
 #include <ypdf/parser.hh>
 
 #include <iterator>
+#include <set>
 #include <vector>
 
 namespace ypdf {
@@ -60,8 +61,14 @@ bool parse(Iterator first, Iterator &iter, Iterator last,
     std::advance(iter, off);
 
     std::vector< ast::xref_t > table;
+    std::set< std::ptrdiff_t > seen;
 
     for (auto start = iter; iter != last; start = iter) {
+        // A cyclic /Prev chain (section A -> B -> A) would otherwise loop
+        // forever: stop once we revisit a section we have already parsed.
+        if (!seen.insert(std::distance(first, iter)).second)
+            break;
+
         std::vector< ast::xref_t > section;
 
         if (!xrefs_section(first, iter, last, section, err))
