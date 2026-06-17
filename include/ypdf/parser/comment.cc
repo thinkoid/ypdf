@@ -32,7 +32,7 @@ bool version(Iterator first, Iterator &iter, Iterator last,
         int minor = 0;
 
         if (lit(first, iter, last, '.') && digit(first, iter, last, minor, err)) {
-            return attr = { 1, minor }, true;
+            return attr = { major, minor }, true;
         }
     }
 

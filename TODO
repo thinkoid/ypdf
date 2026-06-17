@@ -5,10 +5,11 @@
 
 * Parser correctness
 
-- [ ] Preserve the parsed PDF major version.
+- [X] Preserve the parsed PDF major version.
   - Source: =include/ypdf/parser/comment.cc:25-39=
   - =major= is parsed at lines 29-31, but line 35 stores ={ 1, minor }=.
   - A header such as =%PDF-2.0= is therefore reported as version 1.0.
+  - DONE: store ={ major, minor }=.
 
 - [ ] Enforce token boundaries after PDF keywords.
   - Source: =include/ypdf/parser/lit.cc:9-18=
