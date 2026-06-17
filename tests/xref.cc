@@ -101,7 +101,8 @@ BOOST_DATA_TEST_CASE(xreftbl, data::make(xreftbl_dataset), s, n, b, xreftbl_)
     auto first = s.begin (), iter = first, last = s.end ();
 
     std::vector< ast::xref_t > attr;
-    auto result = ::ypdf::parser::xrefs(first, iter, last, attr);
+    ypdf::parser::error_ctx_t err;
+    auto result = ::ypdf::parser::xrefs(first, iter, last, attr, err);
 
     BOOST_TEST (b == result);
     BOOST_TEST (n == std::distance (first, iter));

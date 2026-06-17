@@ -6,13 +6,14 @@
 
 #include <ypdf/detail/defs.hh>
 #include <ypdf/parser/ast/dict.hh>
+#include <ypdf/parser/error.hh>
 
 #include <map>
 
 namespace ypdf::parser {
 
 template< typename Iterator >
-bool trailer(Iterator, Iterator &, Iterator, ast::dict_t &);
+bool trailer(Iterator, Iterator &, Iterator, ast::dict_t &, error_ctx_t &);
 
 } // ypdf::parser
 

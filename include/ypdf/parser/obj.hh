@@ -6,11 +6,12 @@
 
 #include <ypdf/detail/defs.hh>
 #include <ypdf/parser/ast/obj.hh>
+#include <ypdf/parser/error.hh>
 
 namespace ypdf::parser {
 
 template< typename Iterator >
-bool obj(Iterator, Iterator &, Iterator, ast::obj_t &);
+bool obj(Iterator, Iterator &, Iterator, ast::obj_t &, error_ctx_t &);
 
 } // ypdf::parser
 

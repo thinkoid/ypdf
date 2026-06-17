@@ -12,7 +12,8 @@
 namespace ypdf::parser {
 
 template< typename Iterator >
-bool bool_(Iterator first, Iterator &iter, Iterator last, bool &b)
+bool bool_(Iterator first, Iterator &iter, Iterator last, bool &b,
+           error_ctx_t &err)
 {
     if (iter != last) {
         switch (*iter) {
@@ -31,11 +32,12 @@ bool bool_(Iterator first, Iterator &iter, Iterator last, bool &b)
         }
     }
 
-    return false;
+    return fail(first, iter, err, "boolean");
 }
 
 template< typename Iterator >
-bool digit(Iterator, Iterator &iter, Iterator last, int &attr)
+bool digit(Iterator first, Iterator &iter, Iterator last, int &attr,
+           error_ctx_t &err)
 {
     if (iter != last) {
         if (std::isdigit((unsigned char)*iter)) {
@@ -43,12 +45,12 @@ bool digit(Iterator, Iterator &iter, Iterator last, int &attr)
         }
     }
 
-    return false;
+    return fail(first, iter, err, "digit");
 }
 
 template< typename Iterator, typename T >
 typename std::enable_if< std::is_integral_v< T >, bool >::type
-int_(Iterator first, Iterator &iter, Iterator last, T &attr)
+int_(Iterator first, Iterator &iter, Iterator last, T &attr, error_ctx_t &err)
 {
     if (iter != last) {
         std::stringstream ss;
@@ -80,11 +82,12 @@ int_(Iterator first, Iterator &iter, Iterator last, T &attr)
         }
     }
 
-    return false;
+    return fail(first, iter, err, "integer");
 }
 
 template< typename Iterator >
-bool double_(Iterator first, Iterator &iter, Iterator last, double &attr)
+bool double_(Iterator first, Iterator &iter, Iterator last, double &attr,
+             error_ctx_t &err)
 {
     if (iter != last) {
         std::stringstream ss;
@@ -106,7 +109,7 @@ bool double_(Iterator first, Iterator &iter, Iterator last, double &attr)
         // Expect a decimal point, required by format:
         //
         if (iter == last || *iter != '.')
-            return false;
+            return fail(first, iter, err, "'.' in real number");
 
         ss << *iter++;
 
@@ -138,19 +141,20 @@ bool double_(Iterator first, Iterator &iter, Iterator last, double &attr)
             return attr = std::stod(ss.str()), true;
     }
 
-    return false;
+    return fail(first, iter, err, "real number");
 }
 
 template< typename Iterator, typename T, typename U >
 typename std::enable_if< std::is_integral_v< T > && std::is_integral_v< U >,
                          bool >::type
-ints(Iterator first, Iterator &iter, Iterator last, T &a, U &b)
+ints(Iterator first, Iterator &iter, Iterator last, T &a, U &b,
+     error_ctx_t &err)
 {
     T t;
     U u;
 
-    if (int_(first, iter, last, t) && skipws(first, iter, last) &&
-        int_(first, iter, last, u)) {
+    if (int_(first, iter, last, t, err) && skipws(first, iter, last) &&
+        int_(first, iter, last, u, err)) {
         return a = t, b = u, true;
     }
 

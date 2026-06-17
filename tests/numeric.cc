@@ -38,7 +38,8 @@ BOOST_DATA_TEST_CASE(bool_, data::make (bool_dataset), s, n, b)
     auto first = s.begin (), iter = first, last = s.end ();
 
     bool attr;
-    const auto result = ypdf::parser::bool_ (first, iter, last, attr);
+    ypdf::parser::error_ctx_t err;
+    const auto result = ypdf::parser::bool_ (first, iter, last, attr, err);
 
     BOOST_TEST (b == result);
     BOOST_TEST (n == std::distance (first, iter));
@@ -66,7 +67,8 @@ BOOST_DATA_TEST_CASE(digit, data::make (digit_dataset) ^ data::xrange (256), b, 
     auto first = s.begin (), iter = first, last = s.end ();
 
     int attr = 0;
-    const auto result = ypdf::parser::digit (first, iter, last, attr);
+    ypdf::parser::error_ctx_t err;
+    const auto result = ypdf::parser::digit (first, iter, last, attr, err);
 
     BOOST_TEST (b == result);
     BOOST_TEST (std::distance (first, iter) == (b ? 1 : 0));
@@ -95,7 +97,8 @@ BOOST_DATA_TEST_CASE(int_, data::make (int_dataset), s, n, b, val)
     auto first = s.begin (), iter = first, last = s.end ();
 
     int attr = 0;
-    const auto result = ypdf::parser::int_ (first, iter, last, attr);
+    ypdf::parser::error_ctx_t err;
+    const auto result = ypdf::parser::int_ (first, iter, last, attr, err);
 
     BOOST_TEST (b == result);
     BOOST_TEST (n == std::distance (first, iter));
@@ -139,7 +142,8 @@ BOOST_DATA_TEST_CASE(double_, data::make (double_dataset), s, n, b, val)
     auto first = s.begin (), iter = first, last = s.end ();
 
     double attr = 0;
-    const auto result = ypdf::parser::double_ (first, iter, last, attr);
+    ypdf::parser::error_ctx_t err;
+    const auto result = ypdf::parser::double_ (first, iter, last, attr, err);
 
     BOOST_TEST (b == result);
     BOOST_TEST (n == std::distance (first, iter));

@@ -6,20 +6,25 @@
 
 #include <ypdf/detail/defs.hh>
 #include <ypdf/parser/ast/xref.hh>
+#include <ypdf/parser/error.hh>
 
 #include <vector>
 
 namespace ypdf::parser {
 
-template< typename Iterator > bool startxref(Iterator, Iterator, off_t &);
-
-template< typename Iterator > bool rstartxref(Iterator, Iterator, off_t &);
+template< typename Iterator >
+bool startxref(Iterator, Iterator &, Iterator, off_t &, error_ctx_t &);
 
 template< typename Iterator >
-bool xrefs(Iterator, Iterator &, Iterator, std::vector< ast::xref_t > &);
+bool rstartxref(Iterator, Iterator &, Iterator, off_t &, error_ctx_t &);
 
 template< typename Iterator >
-bool xrefs_section(Iterator, Iterator &, Iterator, std::vector< ast::xref_t > &);
+bool xrefs(Iterator, Iterator &, Iterator, std::vector< ast::xref_t > &,
+           error_ctx_t &);
+
+template< typename Iterator >
+bool xrefs_section(Iterator, Iterator &, Iterator, std::vector< ast::xref_t > &,
+                   error_ctx_t &);
 
 } // ypdf::parser
 

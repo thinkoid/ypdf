@@ -6,14 +6,15 @@
 
 #include <ypdf/detail/defs.hh>
 #include <ypdf/parser/ast/stream.hh>
+#include <ypdf/parser/error.hh>
 
 namespace ypdf::parser {
 
 template< typename Iterator >
-bool streambuf_(Iterator, Iterator &, Iterator, ast::stream_t &);
+bool streambuf_(Iterator, Iterator &, Iterator, ast::stream_t &, error_ctx_t &);
 
 template< typename Iterator >
-bool stream_(Iterator, Iterator &, Iterator, ast::stream_t &);
+bool stream_(Iterator, Iterator &, Iterator, ast::stream_t &, error_ctx_t &);
 
 } // ypdf::parser
 

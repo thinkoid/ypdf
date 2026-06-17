@@ -57,7 +57,8 @@ BOOST_DATA_TEST_CASE(string_, data::make (dataset), s, v, b)
     auto first = s.begin (), iter = first, last = s.end ();
 
     ast::string_t attr;
-    const auto result = ypdf::parser::string_(first, iter, last, attr);
+    ypdf::parser::error_ctx_t err;
+    const auto result = ypdf::parser::string_(first, iter, last, attr, err);
 
     BOOST_TEST (b == result);
     BOOST_TEST (v.size () == std::distance (first, iter));
@@ -85,7 +86,8 @@ BOOST_DATA_TEST_CASE(escape_, data::make (escape_dataset), s, raw)
     auto first = s.begin (), iter = first, last = s.end ();
 
     ast::string_t attr;
-    BOOST_TEST (ypdf::parser::string_ (first, iter, last, attr));
+    ypdf::parser::error_ctx_t err;
+    BOOST_TEST (ypdf::parser::string_ (first, iter, last, attr, err));
     BOOST_TEST (attr == raw);
 }
 

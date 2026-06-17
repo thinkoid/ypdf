@@ -4,9 +4,36 @@
 #include <ypdf/detail/defs.hh>
 #include <ypdf/parser.hh>
 
+#include <iterator>
 #include <vector>
 
 namespace ypdf {
+namespace detail {
+
+//
+// Render a committed-failure diagnostic.  The driver layer is the only place
+// that reports: a failure here is fatal (no backtracking).  Prefer the furthest
+// leaf failure recorded in err -- it points at where the parse actually broke,
+// not at the start of the committed unit -- falling back to the unit boundary
+// when nothing was recorded.
+//
+template< typename Iterator >
+void report(Iterator first, Iterator start, Iterator iter, Iterator last,
+            const parser::error_ctx_t &err, const char *fallback)
+{
+    Iterator    at   = iter;
+    const char *what = fallback;
+
+    if (err.offset >= 0) {
+        at = std::next(first, err.offset);
+        if (err.expected)
+            what = err.expected;
+    }
+
+    parser::expected(first, start, at, last, what);
+}
+
+} // namespace detail
 
 template< typename Iterator >
 bool parse(Iterator first, Iterator &iter, Iterator last,
@@ -14,11 +41,12 @@ bool parse(Iterator first, Iterator &iter, Iterator last,
 {
     using namespace parser;
 
-    auto  start = iter;
-    off_t off;
+    auto        start = iter;
+    off_t       off;
+    error_ctx_t err;
 
-    if (!rstartxref(first, iter, last, off)) {
-        expected(first, start, iter, last, "startxref");
+    if (!rstartxref(first, iter, last, off, err)) {
+        ypdf::detail::report(first, start, iter, last, err, "startxref");
         return false;
     }
 
@@ -36,8 +64,9 @@ bool parse(Iterator first, Iterator &iter, Iterator last,
     for (auto start = iter; iter != last; start = iter) {
         std::vector< ast::xref_t > section;
 
-        if (!xrefs_section(first, iter, last, section))
-            return expected(first, start, iter, last, "xref section"), false;
+        if (!xrefs_section(first, iter, last, section, err))
+            return ypdf::detail::report(first, start, iter, last, err, "xref section"),
+                   false;
 
         table.insert(table.end(), section.begin(), section.end());
     }
@@ -52,6 +81,7 @@ bool parse(Iterator first, Iterator &iter, Iterator last,
     using namespace ypdf::parser;
 
     std::vector< ast::iobj_t > xs;
+    error_ctx_t                err;
 
     for (SKIP; iter != last; SKIP) {
         const auto start = iter;
@@ -69,8 +99,8 @@ bool parse(Iterator first, Iterator &iter, Iterator last,
             //
             off_t ignore;
 
-            if (!startxref(first, iter, last, ignore)) {
-                expected(first, start, iter, last, "startxref");
+            if (!startxref(first, iter, last, ignore, err)) {
+                ypdf::detail::report(first, start, iter, last, err, "startxref");
                 return false;
             }
         } break;
@@ -81,8 +111,8 @@ bool parse(Iterator first, Iterator &iter, Iterator last,
             //
             ast::dict_t ignore;
 
-            if (!trailer(first, iter, last, ignore)) {
-                expected(first, start, iter, last, "trailer");
+            if (!trailer(first, iter, last, ignore, err)) {
+                ypdf::detail::report(first, start, iter, last, err, "trailer");
                 return false;
             }
         } break;
@@ -93,8 +123,8 @@ bool parse(Iterator first, Iterator &iter, Iterator last,
             //
             std::vector< ast::xref_t > ignore;
 
-            if (!xrefs(first, iter, last, ignore)) {
-                expected(first, start, iter, last, "xref");
+            if (!xrefs(first, iter, last, ignore, err)) {
+                ypdf::detail::report(first, start, iter, last, err, "xref");
                 return false;
             }
         } break;
@@ -103,8 +133,8 @@ bool parse(Iterator first, Iterator &iter, Iterator last,
             if (std::isdigit((unsigned char)*iter)) {
                 ast::iobj_t iobj_;
 
-                if (!iobj(first, iter, last, iobj_)) {
-                    expected(first, start, iter, last, "object");
+                if (!iobj(first, iter, last, iobj_, err)) {
+                    ypdf::detail::report(first, start, iter, last, err, "object");
                     return false;
                 }
 

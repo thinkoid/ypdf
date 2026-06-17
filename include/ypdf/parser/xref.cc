@@ -1,6 +1,7 @@
 // -*- mode: c++; -*-
 // Copyright 2020 Thinkoid, LLC
 
+#include <ypdf/parser/error.hh>
 #include <ypdf/parser/xref.hh>
 #include <ypdf/parser/lit.hh>
 #include <ypdf/parser/numeric.hh>
@@ -13,17 +14,17 @@ namespace detail {
 
 template< typename Iterator >
 bool xref(Iterator first, Iterator &iter, Iterator last, int num,
-          ast::xref_t &attr)
+          ast::xref_t &attr, error_ctx_t &err)
 {
     int off, gen;
 
-    if (!ints(first, iter, last, off, gen))
+    if (!ints(first, iter, last, off, gen, err))
         return false;
 
     SKIP;
 
     if (iter == last)
-        return false;
+        return fail(first, iter, err, "'f' or 'n' (xref entry)");
 
     if (*iter == 'f') {
         attr = ast::xref_t(ast::free_xref_t{ num, gen });
@@ -32,19 +33,19 @@ bool xref(Iterator first, Iterator &iter, Iterator last, int num,
         attr = ast::xref_t(ast::basic_xref_t{ { num, gen }, off });
         return ++iter, true;
     } else
-        return false;
+        return fail(first, iter, err, "'f' or 'n' (xref entry)");
 }
 
 template< typename Iterator >
 bool xrefs(Iterator first, Iterator &iter, Iterator last, int i, int n,
-           std::vector< ast::xref_t > &attr)
+           std::vector< ast::xref_t > &attr, error_ctx_t &err)
 {
     std::vector< ast::xref_t > subsection;
 
     for (n += i; i < n; ++i, SKIP) {
         ast::xref_t xref_;
 
-        if (!xref(first, iter, last, i, xref_))
+        if (!xref(first, iter, last, i, xref_, err))
             return false;
 
         subsection.push_back(std::move(xref_));
@@ -55,18 +56,18 @@ bool xrefs(Iterator first, Iterator &iter, Iterator last, int i, int n,
 
 template< typename Iterator >
 bool xrefs(Iterator first, Iterator &iter, Iterator last,
-           std::vector< ast::xref_t > &attr)
+           std::vector< ast::xref_t > &attr, error_ctx_t &err)
 {
     int i, n;
 
-    if (!ints(first, iter, last, i, n))
+    if (!ints(first, iter, last, i, n, err))
         return false;
 
     SKIP;
 
     std::vector< ast::xref_t > subsection;
 
-    if (!xrefs(first, iter, last, i, n, subsection))
+    if (!xrefs(first, iter, last, i, n, subsection, err))
         return false;
 
     return attr = std::move(subsection), true;
@@ -75,7 +76,8 @@ bool xrefs(Iterator first, Iterator &iter, Iterator last,
 } // namespace detail
 
 template< typename Iterator >
-bool rstartxref(Iterator first, Iterator &iter, Iterator last, off_t &attr)
+bool rstartxref(Iterator first, Iterator &iter, Iterator last, off_t &attr,
+                error_ctx_t &err)
 {
     off_t off = 0;
 
@@ -88,38 +90,39 @@ bool rstartxref(Iterator first, Iterator &iter, Iterator last, off_t &attr)
         auto riter = std::search(rbeg, rend, text, text + sizeof text - 1);
 
         if (riter == rend)
-            return false;
+            return fail(first, iter, err, "startxref");
 
         iter = riter.base();
     }
 
-    if (SKIP && int_(first, iter, last, off))
+    if (SKIP && int_(first, iter, last, off, err))
         return attr = off, true;
 
     return false;
 }
 
 template< typename Iterator >
-bool startxref(Iterator first, Iterator &iter, Iterator last, off_t &attr)
+bool startxref(Iterator first, Iterator &iter, Iterator last, off_t &attr,
+               error_ctx_t &err)
 {
     int n = 0;
 
     if (lit(first, iter, last, "startxref") && SKIP &&
-        int_(first, iter, last, n)) {
+        int_(first, iter, last, n, err)) {
         return attr = n, true;
     }
 
-    return false;
+    return fail(first, iter, err, "startxref");
 }
 
 template< typename Iterator >
 bool xrefs(Iterator first, Iterator &iter, Iterator last,
-           std::vector< ast::xref_t > &attr)
+           std::vector< ast::xref_t > &attr, error_ctx_t &err)
 {
     std::vector< ast::xref_t > section;
 
     if (!lit(first, iter, last, "xref"))
-        return false;
+        return fail(first, iter, err, "'xref'");
 
     SKIP;
 
@@ -128,33 +131,33 @@ bool xrefs(Iterator first, Iterator &iter, Iterator last,
     for (; iter != last && std::isdigit(*iter); ++c, SKIP) {
         std::vector< ast::xref_t > subsection;
 
-        if (!detail::xrefs(first, iter, last, subsection))
+        if (!detail::xrefs(first, iter, last, subsection, err))
             break;
 
         section.insert(section.end(), subsection.begin(), subsection.end());
     }
 
     if (0 == c)
-        return false;
+        return fail(first, iter, err, "xref subsection");
 
     return attr = section, true;
 }
 
 template< typename Iterator >
 bool xrefs_section(Iterator first, Iterator &iter, Iterator last,
-                   std::vector< ast::xref_t > &attr)
+                   std::vector< ast::xref_t > &attr, error_ctx_t &err)
 {
     if (iter == last)
-        return false;
+        return fail(first, iter, err, "xref section");
 
     using namespace parser;
 
     if (std::isdigit(*iter))
-        return xrefstm(first, iter, last, attr);
+        return xrefstm(first, iter, last, attr, err);
     else if ('x' == *iter)
-        return xreftbl(first, iter, last, attr);
+        return xreftbl(first, iter, last, attr, err);
     else
-        return false;
+        return fail(first, iter, err, "xref section");
 }
 
 } // ypdf::parser

@@ -235,13 +235,15 @@ bool parse(Iterator first, Iterator &iter, Iterator last,
     using ypdf::parser::lit;
     using ypdf::parser::lookahead;
     using ypdf::parser::skipws;
-    
+
+    ypdf::parser::error_ctx_t err;
+
     int num;
-    if (int_(first, iter, last, num)) {
+    if (int_(first, iter, last, num, err)) {
         skipws(first, iter, last);
 
         int gen = 0;
-        if (int_(first, iter, last, gen)) {
+        if (int_(first, iter, last, gen, err)) {
             skipws(first, iter, last);
 
             if (lit(first, iter, last, "obj")) {
@@ -251,7 +253,7 @@ bool parse(Iterator first, Iterator &iter, Iterator last,
                 if (lookahead(iter, last, "<<")) {
                     ast::dict_t dict;
 
-                    if (dictionary(first, iter, last, dict))
+                    if (dictionary(first, iter, last, dict, err))
                         return attr = std::move(dict), true;
                 }
             }
@@ -305,8 +307,9 @@ fetch(const ast::basic_xref_t &xref, ctx_t &ctx)
     std::advance(end, ctx.source()->size());
     
     ast::iobj_t x;
+    ypdf::parser::error_ctx_t err;
 
-    if (iobj(first, iter, end, x))
+    if (iobj(first, iter, end, x, err))
         return x;
 
     return { };

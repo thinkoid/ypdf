@@ -2,6 +2,7 @@
 // Copyright 2020 Thinkoid, LLC
 
 #include <ypdf/parser/array.hh>
+#include <ypdf/parser/error.hh>
 #include <ypdf/parser/lit.hh>
 #include <ypdf/parser/obj.hh>
 #include <ypdf/parser/skip.hh>
@@ -9,7 +10,8 @@
 namespace ypdf::parser {
 
 template< typename Iterator >
-bool array(Iterator first, Iterator &iter, Iterator last, ast::array_t &attr)
+bool array(Iterator first, Iterator &iter, Iterator last, ast::array_t &attr,
+           error_ctx_t &err)
 {
     ast::array_t arr;
 
@@ -26,7 +28,7 @@ bool array(Iterator first, Iterator &iter, Iterator last, ast::array_t &attr)
 
             ast::obj_t elem;
 
-            if (!obj(first, iter, last, elem))
+            if (!obj(first, iter, last, elem, err))
                 return false;
 
             arr.emplace_back(std::move(elem));
@@ -34,7 +36,7 @@ bool array(Iterator first, Iterator &iter, Iterator last, ast::array_t &attr)
         }
     }
 
-    return false;
+    return fail(first, iter, err, "']'");
 }
 
 } // ypdf::parser

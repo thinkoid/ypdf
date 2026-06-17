@@ -24,19 +24,19 @@ bool comment(Iterator first, Iterator &iter, Iterator last)
 
 template< typename Iterator >
 bool version(Iterator first, Iterator &iter, Iterator last,
-             std::tuple< int, int > &attr)
+             std::tuple< int, int > &attr, error_ctx_t &err)
 {
     int major = 0;
 
-    if (lit(first, iter, last, "%PDF-") && int_(first, iter, last, major)) {
+    if (lit(first, iter, last, "%PDF-") && int_(first, iter, last, major, err)) {
         int minor = 0;
 
-        if (lit(first, iter, last, '.') && digit(first, iter, last, minor)) {
+        if (lit(first, iter, last, '.') && digit(first, iter, last, minor, err)) {
             return attr = { 1, minor }, true;
         }
     }
 
-    return false;
+    return fail(first, iter, err, "%PDF- version header");
 }
 
 } // ypdf::parser

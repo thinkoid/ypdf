@@ -216,11 +216,11 @@ inline auto xrefstm_xrefs(const ast::dict_t &dict, const ast::stream_t &stream)
 
 template< typename Iterator >
 bool xrefstm(Iterator first, Iterator &iter, Iterator last,
-             std::vector< ast::xref_t > &attr)
+             std::vector< ast::xref_t > &attr, error_ctx_t &err)
 {
     ast::iobj_t iobj_;
 
-    if (!iobj(first, iter, last, iobj_))
+    if (!iobj(first, iter, last, iobj_, err))
         return false;
 
     ASSERT(2 == ast::as< ast::array_t >(iobj_.obj).size());

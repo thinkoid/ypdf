@@ -37,7 +37,8 @@ BOOST_DATA_TEST_CASE(ref_, data::make (ref_dataset), s, a, b, success, valid) {
     auto first = s.begin (), iter = first, last = s.end ();
 
     ast::obj_t attr;
-    const auto result = ypdf::parser::obj (first, iter, last, attr);
+    ypdf::parser::error_ctx_t err;
+    const auto result = ypdf::parser::obj (first, iter, last, attr, err);
 
     BOOST_TEST (result == success);
 
@@ -67,7 +68,8 @@ BOOST_DATA_TEST_CASE(int_, data::make (int_dataset), s, n, success, valid) {
     auto first = s.begin (), iter = first, last = s.end ();
 
     ast::obj_t attr;
-    const auto result = ypdf::parser::obj (first, iter, last, attr);
+    ypdf::parser::error_ctx_t err;
+    const auto result = ypdf::parser::obj (first, iter, last, attr, err);
 
     BOOST_TEST (result == success);
 
@@ -97,7 +99,8 @@ BOOST_DATA_TEST_CASE(double_, data::make (double_dataset), s, n, success, valid)
     auto first = s.begin (), iter = first, last = s.end ();
 
     ast::obj_t attr;
-    const auto result = ypdf::parser::obj (first, iter, last, attr);
+    ypdf::parser::error_ctx_t err;
+    const auto result = ypdf::parser::obj (first, iter, last, attr, err);
 
     BOOST_TEST (result == success);
 

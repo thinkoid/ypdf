@@ -5,6 +5,7 @@
 #define YPDF_PARSER_COMMENT_HH
 
 #include <ypdf/detail/defs.hh>
+#include <ypdf/parser/error.hh>
 #include <ypdf/parser/lit.hh>
 
 namespace ypdf::parser {
@@ -18,7 +19,8 @@ inline bool eof(Iterator first, Iterator &iter, Iterator last)
 }
 
 template< typename Iterator >
-bool version(Iterator, Iterator &, Iterator, std::tuple< int, int > &);
+bool version(Iterator, Iterator &, Iterator, std::tuple< int, int > &,
+             error_ctx_t &);
 
 } // ypdf::parser
 

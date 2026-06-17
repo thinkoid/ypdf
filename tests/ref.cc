@@ -41,7 +41,8 @@ BOOST_DATA_TEST_CASE(ref, data::make (dataset), s, n, b)
     auto first = s.begin (), iter = first, last = s.end ();
 
     ast::ref_t attr;
-    const auto result = ypdf::parser::ref (first, iter, last, attr);
+    ypdf::parser::error_ctx_t err;
+    const auto result = ypdf::parser::ref (first, iter, last, attr, err);
 
     BOOST_TEST (b == result);
     BOOST_TEST (n == std::distance (first, iter));

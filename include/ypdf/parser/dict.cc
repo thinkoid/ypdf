@@ -3,6 +3,7 @@
 
 #include <ypdf/parser/dict.hh>
 #include <ypdf/parser/comment.hh>
+#include <ypdf/parser/error.hh>
 #include <ypdf/parser/lit.hh>
 #include <ypdf/parser/name.hh>
 #include <ypdf/parser/obj.hh>
@@ -12,14 +13,14 @@ namespace ypdf::parser {
 
 template< typename Iterator >
 bool definition(Iterator first, Iterator &iter, Iterator last,
-                std::tuple< ast::name_t, ast::obj_t > &attr)
+                std::tuple< ast::name_t, ast::obj_t > &attr, error_ctx_t &err)
 {
     std::tuple< ast::name_t, ast::obj_t > def;
 
-    if (name(first, iter, last, std::get< 0 >(def))) {
+    if (name(first, iter, last, std::get< 0 >(def), err)) {
         skipws(first, iter, last);
 
-        if (obj(first, iter, last, std::get< 1 >(def)))
+        if (obj(first, iter, last, std::get< 1 >(def), err))
             return attr = std::move(def), true;
     }
 
@@ -27,7 +28,8 @@ bool definition(Iterator first, Iterator &iter, Iterator last,
 }
 
 template< typename Iterator >
-bool dictionary(Iterator first, Iterator &iter, Iterator last, ast::dict_t &attr)
+bool dictionary(Iterator first, Iterator &iter, Iterator last, ast::dict_t &attr,
+                error_ctx_t &err)
 {
     if (lit(first, iter, last, "<<")) {
         skipws(first, iter, last);
@@ -42,7 +44,7 @@ bool dictionary(Iterator first, Iterator &iter, Iterator last, ast::dict_t &attr
             case '/': {
                 std::tuple< ast::name_t, ast::obj_t > def;
 
-                if (!definition(first, iter, last, def)) {
+                if (!definition(first, iter, last, def, err)) {
                     return false;
                 }
 
@@ -55,7 +57,7 @@ bool dictionary(Iterator first, Iterator &iter, Iterator last, ast::dict_t &attr
                 }
 
             default:
-                return false;
+                return fail(first, iter, err, "name or '>>'");
             }
 
             skipws(first, iter, last);
@@ -65,7 +67,7 @@ bool dictionary(Iterator first, Iterator &iter, Iterator last, ast::dict_t &attr
         }
     }
 
-    return false;
+    return fail(first, iter, err, "'<<' (dictionary)");
 }
 
 } // ypdf::parser

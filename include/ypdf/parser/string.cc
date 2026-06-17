@@ -3,6 +3,7 @@
 
 #include <ypdf/parser/string.hh>
 #include <ypdf/parser/character.hh>
+#include <ypdf/parser/error.hh>
 
 #include <cctype>
 
@@ -10,10 +11,10 @@ namespace ypdf::parser {
 
 template< typename Iterator >
 bool parenthesized_string(Iterator first, Iterator &iter, Iterator last,
-                          ast::string_t &attr)
+                          ast::string_t &attr, error_ctx_t &err)
 {
     if (*iter != '(') {
-        return false;
+        return fail(first, iter, err, "'('");
     }
 
     ast::string_t s(1U, *iter++);
@@ -23,7 +24,7 @@ bool parenthesized_string(Iterator first, Iterator &iter, Iterator last,
         case '(': {
             ast::string_t tmp;
 
-            if (!parenthesized_string(first, iter, last, tmp))
+            if (!parenthesized_string(first, iter, last, tmp, err))
                 return false;
 
             s += tmp;
@@ -100,11 +101,12 @@ bool parenthesized_string(Iterator first, Iterator &iter, Iterator last,
         }
     }
 
-    return false;
+    return fail(first, iter, err, "')' (unterminated string)");
 }
 
 template< typename Iterator >
-bool angular_string(Iterator, Iterator &iter, Iterator last, ast::string_t &attr)
+bool angular_string(Iterator first, Iterator &iter, Iterator last,
+                    ast::string_t &attr, error_ctx_t &err)
 {
     assert(*iter == '<');
     ast::string_t s(1U, *iter++);
@@ -127,31 +129,32 @@ bool angular_string(Iterator, Iterator &iter, Iterator last, ast::string_t &attr
 
             return true;
         } else
-            return false;
+            return fail(first, iter, err, "hex digit or '>'");
     }
 
-    return false;
+    return fail(first, iter, err, "'>' (unterminated hex string)");
 }
 
 template< typename Iterator >
-bool string_(Iterator first, Iterator &iter, Iterator last, ast::string_t &attr)
+bool string_(Iterator first, Iterator &iter, Iterator last, ast::string_t &attr,
+             error_ctx_t &err)
 {
     if (iter != last) {
         const int c = *iter;
 
         switch (c) {
         case '(':
-            return parenthesized_string(first, iter, last, attr);
+            return parenthesized_string(first, iter, last, attr, err);
 
         case '<':
-            return angular_string(first, iter, last, attr);
+            return angular_string(first, iter, last, attr, err);
 
         default:
             break;
         }
     }
 
-    return false;
+    return fail(first, iter, err, "string");
 }
 
 } // ypdf::parser

@@ -59,8 +59,9 @@ struct resolver_t
         const char *it = first;
         std::advance(it, x.off);
 
-        ast::iobj_t obj;
-        if (ypdf::parser::iobj(first, it, last, obj))
+        ast::iobj_t           obj;
+        parser::error_ctx_t   err;
+        if (ypdf::parser::iobj(first, it, last, obj, err))
             return obj;
         return {};
     }
@@ -95,14 +96,15 @@ struct resolver_t
 
         // header: N pairs of "objnum offset" (offsets relative to /First)
         auto df = decoded.cbegin(), it = df, de = decoded.cend();
+        parser::error_ctx_t err;
         std::vector< std::pair< int, int > > table;
         for (int k = 0; k < N; ++k) {
             int onum, ooff;
             ypdf::parser::skipws(df, it, de);
-            if (!ypdf::parser::int_(df, it, de, onum))
+            if (!ypdf::parser::int_(df, it, de, onum, err))
                 break;
             ypdf::parser::skipws(df, it, de);
-            if (!ypdf::parser::int_(df, it, de, ooff))
+            if (!ypdf::parser::int_(df, it, de, ooff, err))
                 break;
             table.emplace_back(onum, ooff);
         }
@@ -114,7 +116,7 @@ struct resolver_t
         std::advance(ob, (std::ptrdiff_t)first_off + table[x.pos].second);
 
         ast::obj_t val;
-        if (!ypdf::parser::obj(decoded.cbegin(), ob, de, val))
+        if (!ypdf::parser::obj(decoded.cbegin(), ob, de, val, err))
             return {};
 
         // Wrap as a one-element body so it renders like any other object.

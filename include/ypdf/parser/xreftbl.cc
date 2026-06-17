@@ -1,23 +1,24 @@
 // -*- mode: c++; -*-
 // Copyright 2020 Thinkoid, LLC
 
+#include <ypdf/parser/error.hh>
 #include <ypdf/parser/xref.hh>
 
 namespace ypdf::parser {
 
 template< typename Iterator >
 bool xreftbl(Iterator first, Iterator &iter, Iterator last,
-             std::vector< ast::xref_t > &attr)
+             std::vector< ast::xref_t > &attr, error_ctx_t &err)
 {
     std::vector< ast::xref_t > section;
     ast::dict_t                trailer_;
 
-    if (!parser::xrefs(first, iter, last, section))
+    if (!parser::xrefs(first, iter, last, section, err))
         return false;
 
     SKIP;
 
-    if (!trailer(first, iter, last, trailer_))
+    if (!trailer(first, iter, last, trailer_, err))
         return false;
 
     {

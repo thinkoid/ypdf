@@ -6,17 +6,20 @@
 
 #include <ypdf/detail/defs.hh>
 #include <ypdf/parser/ast/string.hh>
+#include <ypdf/parser/error.hh>
 
 namespace ypdf::parser {
 
 template< typename Iterator >
-bool parenthesized_string(Iterator, Iterator &, Iterator, ast::string_t &);
+bool parenthesized_string(Iterator, Iterator &, Iterator, ast::string_t &,
+                          error_ctx_t &);
 
 template< typename Iterator >
-bool angular_string(Iterator, Iterator &, Iterator, ast::string_t &);
+bool angular_string(Iterator, Iterator &, Iterator, ast::string_t &,
+                    error_ctx_t &);
 
 template< typename Iterator >
-bool string_(Iterator, Iterator &, Iterator, ast::string_t &);
+bool string_(Iterator, Iterator &, Iterator, ast::string_t &, error_ctx_t &);
 
 } // ypdf::parser
 

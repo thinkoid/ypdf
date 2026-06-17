@@ -6,11 +6,12 @@
 
 #include <ypdf/detail/defs.hh>
 #include <ypdf/parser/ast/array.hh>
+#include <ypdf/parser/error.hh>
 
 namespace ypdf::parser {
 
 template< typename Iterator >
-bool array(Iterator, Iterator &, Iterator, ast::array_t &);
+bool array(Iterator, Iterator &, Iterator, ast::array_t &, error_ctx_t &);
 
 } // ypdf::parser
 

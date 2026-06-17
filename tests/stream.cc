@@ -39,7 +39,8 @@ BOOST_DATA_TEST_CASE(stream_, data::make(stream_dataset), s, dat, success)
     auto first = s.begin(), iter = first, last = s.end();
 
     ast::stream_t attr;
-    const auto    result = ypdf::parser::stream_(first, iter, last, attr);
+    ypdf::parser::error_ctx_t err;
+    const auto    result = ypdf::parser::stream_(first, iter, last, attr, err);
 
     BOOST_TEST(result == success);
 

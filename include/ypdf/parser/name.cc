@@ -6,7 +6,8 @@
 namespace ypdf::parser {
 
 template< typename Iterator >
-bool name(Iterator first, Iterator &iter, Iterator last, ast::name_t &attr)
+bool name(Iterator first, Iterator &iter, Iterator last, ast::name_t &attr,
+          error_ctx_t &err)
 {
     auto hexval = [](unsigned char c) -> int {
         if ('0' <= c && c <= '9') return c - '0';
@@ -28,10 +29,10 @@ bool name(Iterator first, Iterator &iter, Iterator last, ast::name_t &attr)
                 int hi, lo;
 
                 if (++iter == last || (hi = hexval(*iter)) < 0)
-                    return false;
+                    return fail(first, iter, err, "hex digit in name");
 
                 if (++iter == last || (lo = hexval(*iter)) < 0)
-                    return false;
+                    return fail(first, iter, err, "hex digit in name");
 
                 ss << char((hi << 4) | lo);
             } else if (is_regular(*iter)) {
@@ -44,7 +45,7 @@ bool name(Iterator first, Iterator &iter, Iterator last, ast::name_t &attr)
         return attr = { ss.str() }, true;
     }
 
-    return false;
+    return fail(first, iter, err, "name");
 }
 
 } // ypdf::parser

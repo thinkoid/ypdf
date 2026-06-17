@@ -50,7 +50,8 @@ BOOST_DATA_TEST_CASE(array_, data::make(array_dataset), s, size, success)
     auto first = s.begin(), iter = first, last = s.end();
 
     ast::array_t attr;
-    const auto   result = ypdf::parser::array(first, iter, last, attr);
+    ypdf::parser::error_ctx_t err;
+    const auto   result = ypdf::parser::array(first, iter, last, attr, err);
 
     BOOST_TEST(result == success);
 

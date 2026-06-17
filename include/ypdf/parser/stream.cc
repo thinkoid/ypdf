@@ -3,12 +3,13 @@
 
 #include <ypdf/parser/stream.hh>
 #include <ypdf/parser/eol.hh>
+#include <ypdf/parser/error.hh>
 
 namespace ypdf::parser {
 
 template< typename Iterator >
 bool streambuf_(Iterator first, Iterator &iter, Iterator last,
-                ast::stream_t &attr)
+                ast::stream_t &attr, error_ctx_t &err)
 {
     ast::stream_t str;
 
@@ -36,23 +37,24 @@ bool streambuf_(Iterator first, Iterator &iter, Iterator last,
         str.emplace_back(*iter);
     }
 
-    return false;
+    return fail(first, iter, err, "endstream");
 }
 
 template< typename Iterator >
-bool stream_(Iterator first, Iterator &iter, Iterator last, ast::stream_t &attr)
+bool stream_(Iterator first, Iterator &iter, Iterator last, ast::stream_t &attr,
+             error_ctx_t &err)
 {
     {
         // TODO: eval
         YPDF_ITERATOR_GUARD(iter);
 
         if (!lit(first, iter, last, "stream"))
-            return false; // no "stream" keyword -> not a stream
+            return fail(first, iter, err, "stream keyword");
 
         YPDF_ITERATOR_RELEASE;
     }
 
-    return eol(first, iter, last) && streambuf_(first, iter, last, attr);
+    return eol(first, iter, last) && streambuf_(first, iter, last, attr, err);
 }
 
 } // ypdf::parser
