@@ -138,7 +138,8 @@ double_dataset {
     { "+1.E01 ",   6,      true,      10. }, // 24
     { "+1.e-1 ",   6,      true,       .1 }, // 25
     { "+1.e-02 ",  7,      true,      .01 }, // 26
-    { "+1.e-03 ",  7,      true,     .001 }  // 27
+    { "+1.e-03 ",  7,      true,     .001 }, // 27
+    { "1.0e400 ",  7,     false,        0 }  // 28 -> overflow -> reject
 };
 
 BOOST_DATA_TEST_CASE(double_, data::make (double_dataset), s, n, b, val)

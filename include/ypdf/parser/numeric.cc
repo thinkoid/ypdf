@@ -137,8 +137,16 @@ bool double_(Iterator first, Iterator &iter, Iterator last, double &attr,
                 ss << *iter;
         }
 
-        if (!empty)
-            return attr = std::stod(ss.str()), true;
+        if (!empty) {
+            try {
+                return attr = std::stod(ss.str()), true;
+            } catch (const std::out_of_range &) {
+                // Magnitude too large/small for double -- a malformed real,
+                // not a value we can represent.  Reject rather than let the
+                // exception escape the parser.
+                return fail(first, iter, err, "real number (out of range)");
+            }
+        }
     }
 
     return fail(first, iter, err, "real number");

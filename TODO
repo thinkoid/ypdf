@@ -48,11 +48,14 @@
     =ISARTOR_6-1-12-t01-fail-d.pdf= ("integer value in dictionary larger than
     2^31-1"), which ypdf now correctly rejects (xpdf clamps it).
 
-- [ ] Handle floating-point conversion overflow as a parse failure.
+- [X] Handle floating-point conversion overflow as a parse failure.
   - Source: =include/ypdf/parser/numeric.cc:86-142=
   - =std::stod= is called at line 138 without catching =std::out_of_range= or
     =std::invalid_argument=.
   - A hostile or malformed real number can escape the parser as an exception.
+  - DONE: =std::stod= out-of-range is caught and turned into a parse failure;
+    the parser body only feeds well-formed sign/digit/exponent text, so
+    =invalid_argument= cannot arise.
 
 * Whitespace and comments
 
