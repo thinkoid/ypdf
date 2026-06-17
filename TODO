@@ -1,146 +1,235 @@
--*- mode: org; -*-
-
+# -*- mode: org; -*-
 #+title: ypdf TODOs
 #+startup: overview
+#+options: toc:2
 
-* Investigate defects
+* Parser correctness
 
-- [ ] Unterminated arrays are accepted.
-  - Source: =include/ypdf/parser/array.cc:19-30=
-  - The loop exits both when it sees =]= and when =iter == last=, but success is
-    returned unconditionally afterward.
+- [ ] Preserve the parsed PDF major version.
+  - Source: =include/ypdf/parser/comment.cc:25-39=
+  - =major= is parsed at lines 29-31, but line 35 stores ={ 1, minor }=.
+  - A header such as =%PDF-2.0= is therefore reported as version 1.0.
 
-- [ ] =stream_()= succeeds when the input does not begin with =stream=.
-  - Source: =include/ypdf/parser/stream.cc:33-45=
-  - In particular, lines 39-40 return =true= after =lit(..., "stream")= fails.
-
-- [ ] The parsed PDF major version is discarded and replaced with 1.
-  - Source: =include/ypdf/parser/comment.cc:25-36=
-  - =major= is parsed on lines 29-31, but line 35 assigns ={ 1, minor }=.
-
-- [ ] Unknown literal-string escapes duplicate the escaped character.
-  - Source: =include/ypdf/parser/string.cc:69-87=
-  - The default escape case appends =*iter= on line 70 without advancing it;
-    the outer loop later appends the same character again on line 87.
-
-- [ ] The range tests for the second and third octal digits are impossible.
-  - Source: =include/ypdf/parser/string.cc:72-79=
-  - Lines 73 and 76 test =*iter < '0' && '7' < *iter=.
-
-- [ ] Hex strings reject legal embedded whitespace.
-  - Source: =include/ypdf/parser/string.cc:95-117=
-  - The parser accepts only hexadecimal digits and =>=; all other characters
-    fail at lines 113-114.
-
-- [ ] Indirect objects accept multiple body objects.
-  - Source: =include/ypdf/parser/iobj.cc:28-54=
-  - Parsed body objects are repeatedly appended to =subobjs= until =endobj=.
-  - The entire body is then stored as an =ast::array_t= on lines 37-40.
-
-- [ ] PDF keywords are accepted as prefixes without delimiter checks.
+- [ ] Enforce token boundaries after PDF keywords.
   - Source: =include/ypdf/parser/lit.cc:9-18=
-  - =lit()= succeeds as soon as the requested spelling is exhausted.
-  - Examples of direct keyword use:
-    - =null=: =include/ypdf/parser/obj.cc:74-77=
-    - =stream=: =include/ypdf/parser/obj.cc:56-62=
-    - =obj= and =endobj=: =include/ypdf/parser/iobj.cc:25-35=
+  - =lit()= succeeds immediately after matching the requested spelling and does
+    not verify that the next character is a PDF delimiter or whitespace.
+  - Affected uses include:
+    - booleans: =include/ypdf/parser/numeric.cc:14-35=
+    - =null=: =include/ypdf/parser/obj.cc:74-79=
+    - =stream=: =include/ypdf/parser/stream.cc:43-55=
+    - =obj= and =endobj=: =include/ypdf/parser/iobj.cc:17-55=
+  - Inputs such as =trueX=, =nullify=, or =endobject= can be accepted as a
+    keyword followed by unrelated text.
 
-* Parser structure and semantics
+- [ ] Make failed string-literal matches non-destructive, or document and
+  enforce the consuming-failure contract everywhere.
+  - Source: =include/ypdf/parser/lit.cc:9-18=
+  - The iterator advances through a matching prefix even when the complete
+    literal does not match.
+  - Some ambiguous callers protect themselves with =YPDF_ITERATOR_GUARD=, but
+    the rule is not uniformly enforced by the parser API.
 
-- [ ] Add regression tests for malformed composite objects before changing the
-  parser.
-  - Priority cases: missing closing delimiters, malformed indirect objects,
-    malformed streams, invalid xref offsets, and comment placement.
+- [ ] Reject integer overflow instead of silently clamping it.
+  - Source: =include/ypdf/parser/numeric.cc:49-84=
+  - =std::stoll= overflow is converted to =LLONG_MIN= or =LLONG_MAX= at
+    lines 66-72.
+  - The value is then clamped again to the destination type at lines 73-79.
+  - Malformed values therefore become valid but incorrect object numbers,
+    generations, lengths, offsets, sizes, or array entries.
 
-- [ ] Introduce one =skip_trivia()= operation for PDF whitespace plus comments.
-  - Arrays currently call only =skipws()=:
-    =include/ypdf/parser/array.cc:16-28=
-  - Dictionaries manually perform one comment pass between whitespace passes:
-    =include/ypdf/parser/dict.cc:32-36=
-    and =include/ypdf/parser/dict.cc:61-64=
-  - Indirect objects use the same one-comment pattern:
-    =include/ypdf/parser/iobj.cc:30-32=
-    and =include/ypdf/parser/iobj.cc:52-53=
+- [ ] Handle floating-point conversion overflow as a parse failure.
+  - Source: =include/ypdf/parser/numeric.cc:86-142=
+  - =std::stod= is called at line 138 without catching =std::out_of_range= or
+    =std::invalid_argument=.
+  - A hostile or malformed real number can escape the parser as an exception.
 
-- [ ] Use =skip_trivia()= consistently wherever PDF whitespace is legal.
+* Whitespace and comments
+
+- [ ] Treat comments as whitespace consistently inside arrays.
+  - Source: =include/ypdf/parser/array.cc:11-38=
+  - The parser calls only =skipws()= after =[= and after each element.
+  - A legal PDF comment between array elements is therefore rejected.
+
+- [ ] Allow any sequence of whitespace and comments inside dictionaries.
+  - Source: =include/ypdf/parser/dict.cc:29-69=
+  - The parser performs =skipws(); comment(); skipws()= only once at
+    lines 33-36 and 61-64.
+  - Consecutive comments are not consumed as general PDF whitespace.
+
+- [ ] Allow comments wherever whitespace is legal in indirect objects.
+  - Source: =include/ypdf/parser/iobj.cc:17-55=
+  - As in dictionaries, only one comment is consumed per separator at
+    lines 30-31 and 52-53.
+  - Comments are also not accepted between the object number, generation,
+    =obj= keyword, and body wherever the grammar permits whitespace.
+
+- [ ] Replace the repeated whitespace/comment sequences with one looping
+  trivia parser.
+  - Current whitespace parser: =include/ypdf/parser/skip.cc:9-20=
+  - Current comment parser: =include/ypdf/parser/comment.cc:12-23=
+  - This is the underlying cause of the inconsistent behavior above.
+
+* Indirect objects and streams
+
+- [ ] Reject indirect objects containing more than one body object.
+  - Source: =include/ypdf/parser/iobj.cc:28-50=
+  - Every parsed body object is appended to =subobjs= until =endobj=.
+  - The entire sequence is stored as an =ast::array_t= at lines 37-40.
+  - An invalid object such as =1 0 obj 42 43 endobj= is therefore accepted.
+
+- [ ] Do not represent every indirect-object body as an array.
+  - Source: =include/ypdf/parser/iobj.cc:28-50=
+  - AST declaration: =include/ypdf/parser/ast/iobj.hh:14-18=
+  - The AST says an indirect object contains one =obj_t=, but the parser always
+    places an artificial array into that slot.
+  - Callers must know this undocumented representation convention.
+
+- [ ] Bind a stream to its preceding dictionary in the AST and grammar.
+  - Stream AST: =include/ypdf/parser/ast/stream.hh:13-24=
+  - Generic stream recognition: =include/ypdf/parser/obj.cc:56-63=
+  - Current indirect-object assembly: =include/ypdf/parser/iobj.cc:28-50=
+  - A stream currently exists as a standalone byte-vector object rather than
+    as dictionary-plus-bytes, even though the dictionary defines its length,
+    filters, and other semantics.
+
+- [ ] Parse stream data using the stream dictionary's =/Length=.
+  - Source: =include/ypdf/parser/stream.cc:9-39=
+  - The parser scans for optional EOL followed by the literal =endstream= at
+    lines 15-36.
+  - Binary stream data can legally contain an =endstream=-like byte sequence,
+    causing premature termination.
+
+- [ ] Do not treat marker scanning as authoritative stream framing.
+  - Source: =include/ypdf/parser/stream.cc:19-30=
+  - The comment explicitly states that the linear parser cannot resolve an
+    indirect =/Length= and therefore uses =endstream= as the terminator.
+  - This should be a recovery strategy, not the normal correctness path.
+
+- [ ] Remove the duplicated include.
+  - Source: =include/ypdf/parser/iobj.cc:4-5=
+  - =<ypdf/parser/iobj.hh>= is included twice.
+
+* Cross-reference traversal
+
+- [ ] Bounds-check classic xref =/Prev= offsets before advancing.
+  - Source: =include/ypdf/parser/xreftbl.cc:23-29=
+  - =/Prev= is converted to =int= and passed directly to =std::advance=.
+  - Negative or out-of-range values can move the iterator outside the input
+    range, which is undefined behavior.
+
+- [ ] Bounds-check xref-stream =/Prev= offsets before advancing.
+  - Source: =include/ypdf/parser/xrefstm.cc:234-239=
+  - The same unchecked =std::advance((iter = first), off)= pattern appears
+    here.
+
+- [ ] Detect cycles in the =/Prev= chain.
+  - Source: =include/ypdf/parser.cc:34-43=
+  - Xref sections repeatedly redirect =iter= to another section, but no set of
+    visited offsets is maintained.
+  - A cyclic =/Prev= chain can loop forever.
+
+- [ ] Use an offset-sized type for =/Prev= and xref offsets.
+  - Classic xref: =include/ypdf/parser/xreftbl.cc:26-28=
+  - Xref stream: =include/ypdf/parser/xrefstm.cc:234-236=
+  - Both parse =/Prev= through =int= even though the top-level =startxref=
+    path uses =off_t= in =include/ypdf/parser.cc:17-32=.
+  - Large valid PDFs can therefore overflow or be silently clamped.
+
+- [ ] Validate xref-stream dictionary shapes instead of relying on unchecked
+  conversions.
+  - =/W= conversion: =include/ypdf/parser/xrefstm.cc:46-63,110-113=
+  - =/Index= conversion: =include/ypdf/parser/xrefstm.cc:115-121=
+  - The code assumes the arrays have exact tuple-compatible lengths and then
+    calls =front()= for =/W= without checking for an empty result.
+
+- [ ] Reject invalid xref-stream field widths in normal code paths.
+  - Source: =include/ypdf/parser/xrefstm.cc:123-140=
+  - Widths are signed =int= values.
+  - Negative widths bypass the intended countdown logic and can produce an
+    unbounded read loop.
+  - The required second width is guarded only by =ASSERT(b)= at line 139.
+
+- [ ] Prevent integer overflow while decoding xref-stream fields.
+  - Source: =include/ypdf/parser/xrefstm.cc:123-134=
+  - Decoded bytes are accumulated into =unsigned=, then returned as =int=.
+  - Field widths greater than the host integer width overflow during shifting,
+    and values above =INT_MAX= are implementation-defined on conversion.
+
+- [ ] Replace assertions on document-controlled xref data with parse errors.
+  - Unsupported scalar/array shape:
+    =include/ypdf/parser/xrefstm.cc:65-82=
+  - Required field width: =include/ypdf/parser/xrefstm.cc:136-140=
+  - Unknown entry type: =include/ypdf/parser/xrefstm.cc:149-181=
+  - Required =/Type /XRef= and positive =/Size=:
+    =include/ypdf/parser/xrefstm.cc:187-198=
+  - Required dictionary-plus-stream indirect-object layout:
+    =include/ypdf/parser/xrefstm.cc:217-229=
+  - These are properties of untrusted input, not internal invariants.
+
+- [ ] Validate =/Index= values before iterating.
+  - Source: =include/ypdf/parser/xrefstm.cc:115-121,136-184,197-209=
+  - Negative starts or lengths are accepted as =int=.
+  - A negative length makes =for (...; len; ... --len)= non-terminating until
+    signed overflow, while negative object numbers can be synthesized.
+
+- [ ] Validate the total decoded xref-stream byte count.
+  - Source: =include/ypdf/parser/xrefstm.cc:197-209=
+  - Entries are read according to =/W= and =/Index=, but trailing decoded bytes
+    are not rejected and consistency with the stream data length is not
+    checked.
+
+- [ ] Add the xref stream's own entry to the resulting catalog when required.
+  - Source: =include/ypdf/parser/xrefstm.cc:231-232=
+  - The code contains an explicit TODO noting that the catalog is missing the
+    cross-reference stream's reference.
+
+* Error handling and resource safety
+
+- [ ] Convert decompression and unsupported-filter failures into parser errors
+  with source context.
+  - Source: =include/ypdf/parser/xrefstm.cc:84-108=
+  - Unsupported filters throw =std::runtime_error= at line 102.
+  - Decompressor construction and reads can also throw through the parser API.
+
+- [ ] Avoid mixing =bool=-based parsing, assertions, and uncaught exceptions as
+  three unrelated failure channels.
+  - Boolean parser failures are used throughout the recognizers.
+  - Assertions occur in =include/ypdf/parser/xrefstm.cc=.
+  - Runtime exceptions occur in =include/ypdf/parser/numeric.cc:66-79= and
+    =include/ypdf/parser/xrefstm.cc:84-134=.
+  - Callers cannot handle malformed input through one coherent interface.
+
+* Parser API and diagnostics investigations
 
 - [ ] Define and document whether a failed parser may consume input.
   - The string overload of =lit()= advances while matching and does not restore
     the iterator on failure:
     =include/ypdf/parser/lit.cc:9-18=
-  - =obj()= therefore adds iterator guards around ambiguous numeric parses:
-    =include/ypdf/parser/obj.cc:81-120=
+  - Some ambiguous callers protect themselves with =YPDF_ITERATOR_GUARD=, but
+    this is not expressed by the parser API itself.
+  - This overlaps the concrete consuming-failure defect above, but also
+    requires an explicit project-wide contract.
 
 - [ ] Investigate a richer parse result than =bool=.
   - Preserve the caller position on failure.
   - Preserve the farthest error position for diagnostics.
+  - Unify ordinary parse failure, malformed-input errors, and exceptional
+    failures under one coherent interface.
   - Keep this as an investigation item rather than a committed rewrite.
 
-* Streams and indirect objects
-
-- [ ] Remodel a stream as a composite AST value containing its dictionary and
-  byte data.
-  - The current stream AST contains only bytes:
-    =include/ypdf/parser/ast/stream.hh:13-24=
-  - An indirect object itself contains one generic =obj_t=:
-    =include/ypdf/parser/ast/iobj.hh:14-18=
-  - In practice, =iobj()= stores all body objects in an array:
-    =include/ypdf/parser/iobj.cc:28-50=
-  - The xref-stream parser assumes exactly two array elements, dictionary then
-    stream:
-    =include/ypdf/parser/xrefstm.cc:221-229=
-
-- [ ] Require each indirect object to contain exactly one semantic object.
-
-- [ ] Parse stream bodies primarily from the dictionary's =/Length=.
-  - The current parser scans byte by byte for EOL followed by =endstream=:
-    =include/ypdf/parser/stream.cc:9-29=
-
-- [ ] Keep marker scanning for =endstream= only as an explicit recovery path.
-
-* Xref hardening
-
-- [ ] Bounds-check the offset obtained from =startxref= before advancing.
-  - Source: =include/ypdf/parser.cc:17-27=
-  - Line 26 advances directly from =first= by the parsed offset.
-
-- [ ] Bounds-check =/Prev= offsets in classic xref tables.
-  - Source: =include/ypdf/parser/xreftbl.cc:23-29=
-
-- [ ] Bounds-check =/Prev= offsets in xref streams.
-  - Source: =include/ypdf/parser/xrefstm.cc:234-239=
-
-- [ ] Detect cyclic =/Prev= chains.
-  - The top-level xref loop continues while each section redirects =iter=:
-    =include/ypdf/parser.cc:28-37=
-  - No visited-offset set is maintained there.
-
-- [ ] Replace assertions on untrusted xref-stream data with parse errors or
-  exceptions.
-  - Unsupported object shape: =include/ypdf/parser/xrefstm.cc:71-79=
-  - Required field width: =include/ypdf/parser/xrefstm.cc:136-140=
-  - Unknown xref entry type: =include/ypdf/parser/xrefstm.cc:149-180=
-  - =/Type /XRef= and positive =/Size=: =include/ypdf/parser/xrefstm.cc:187-198=
-  - Assumed dictionary-plus-stream body: =include/ypdf/parser/xrefstm.cc:221-229=
-
-- [ ] Stop routing offsets and xref quantities through =int= where larger or
-  distinct types are appropriate.
-  - Classic =/Prev=: =include/ypdf/parser/xreftbl.cc:26-28=
-  - Xref-stream =/Prev=: =include/ypdf/parser/xrefstm.cc:234-236=
-  - Xref-stream widths, indices, and decoded fields:
-    =include/ypdf/parser/xrefstm.cc:110-176=
-
-* AST representation
+* AST representation investigations
 
 - [ ] Investigate storing decoded semantic values alongside raw PDF spellings
   for names and strings.
 
-- [ ] Pay particular attention to escaped names used for semantic lookup.
+- [ ] Ensure escaped PDF names work in semantic lookup.
   - =name()= preserves the leading slash and =#xx= escape spelling verbatim:
     =include/ypdf/parser/name.cc:9-35=
-  - Filter dispatch compares names against literal decoded spellings such as
+  - Filter dispatch compares names against literal spellings such as
     =/FlateDecode=:
     =include/ypdf/parser/xrefstm.cc:84-104=
+  - Equivalent escaped spellings may therefore fail semantic comparison.
 
 * Design constraints
 
@@ -150,11 +239,16 @@
 - [ ] Do not replace the parser with a parser framework merely to address these
   findings.
 
-* Suggested order
+* Suggested repair order
 
-- [ ] Add regression tests.
-- [ ] Fix the confirmed local defects.
-- [ ] Add unified trivia handling and keyword-boundary checks.
-- [ ] Redesign stream representation and =/Length= parsing.
-- [ ] Harden xref traversal and validation.
-- [ ] Revisit diagnostics and parser-result semantics.
+- [ ] Add focused regression tests for each remaining item.
+- [ ] Fix PDF version preservation, keyword boundaries, and numeric conversion
+  failures.
+- [ ] Introduce a looping whitespace-plus-comments parser.
+- [ ] Reject multiple indirect-object bodies and remove the artificial body
+  array convention.
+- [ ] Redesign stream representation and make =/Length= authoritative.
+- [ ] Harden all xref offsets, widths, counts, and =/Prev= traversal.
+- [ ] Replace document-driven assertions and uncaught exceptions with one
+  consistent parse-error mechanism.
+- [ ] Revisit parser-result semantics and decoded-versus-raw AST values.
