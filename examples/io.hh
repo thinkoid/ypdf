@@ -86,7 +86,10 @@ inline std::ostream &operator<<(std::ostream &s, const dict_t &dict)
 
 inline std::ostream &operator<<(std::ostream &s, const iobj_t &iobj)
 {
-    return s << iobj.xref.ref() << " 0\n" << iobj.obj;
+    s << iobj.xref.ref() << " 0\n[";
+    for (const auto &obj : iobj.body)
+        s << " " << obj;
+    return s << " ]";
 }
 
 } // namespace ypdf::parser::ast

@@ -26,14 +26,14 @@ bool iobj(Iterator first, Iterator &iter, Iterator last, ast::iobj_t &attr,
             if (keyword(first, iter, last, "obj")) {
                 trivia(first, iter, last);
 
-                ast::array_t subobjs;
+                ast::sequence_t body;
 
                 for (; iter != last;) {
                     if (keyword(first, iter, last, "endobj")) {
                         attr = ast::iobj_t{ ast::basic_xref_t{
                                                 { num, gen },
                                                 std::distance(first, where) },
-                                            ast::obj_t(std::move(subobjs)) };
+                                            std::move(body) };
 
                         return true;
                     }
@@ -43,7 +43,7 @@ bool iobj(Iterator first, Iterator &iter, Iterator last, ast::iobj_t &attr,
                     if (!obj(first, iter, last, subobj, err))
                         return false;
 
-                    subobjs.emplace_back(std::move(subobj));
+                    body.emplace_back(std::move(subobj));
 
                     trivia(first, iter, last);
                 }

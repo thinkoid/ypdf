@@ -8,13 +8,14 @@
 
 #include <ypdf/parser/ast/obj.hh>
 #include <ypdf/parser/ast/ref.hh>
+#include <ypdf/parser/ast/sequence.hh>
 
 namespace ypdf::parser::ast {
 
 struct iobj_t
 {
-    xref_t xref;
-    obj_t  obj;
+    xref_t     xref;
+    sequence_t body;
 };
 
 } // namespace ypdf::parser::ast

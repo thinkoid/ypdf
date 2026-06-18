@@ -43,7 +43,7 @@ int main(int argc, char **argv)
         std::vector< std::tuple< int, int, std::string > > lines;
         for (const auto &iobj : objs) {
             const auto &ref = iobj.xref.ref();
-            lines.emplace_back(ref.num, ref.gen, dump::render_body(iobj.obj));
+            lines.emplace_back(ref.num, ref.gen, dump::render_body(iobj.body));
         }
 
         std::sort(lines.begin(), lines.end(), [](const auto &a, const auto &b) {

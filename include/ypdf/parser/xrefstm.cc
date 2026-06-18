@@ -282,14 +282,12 @@ bool xrefstm(Iterator first, Iterator &iter, Iterator last,
         return false;
 
     // An xref stream's body is a dictionary followed by its stream data.
-    if (!ast::is< ast::array_t >(iobj_.obj) ||
-        2 != ast::as< ast::array_t >(iobj_.obj).size() ||
-        !ast::is< ast::dict_t >(iobj_.obj[0]) ||
-        !ast::is< ast::stream_t >(iobj_.obj[1]))
+    if (2 != iobj_.body.size() || !ast::is< ast::dict_t >(iobj_.body[0]) ||
+        !ast::is< ast::stream_t >(iobj_.body[1]))
         return fail(first, iter, err, "xref stream (dictionary + stream)");
 
-    const auto &dict = as< ast::dict_t >(iobj_.obj[0]);
-    const auto &stm = as< ast::stream_t >(iobj_.obj[1]);
+    const auto &dict = as< ast::dict_t >(iobj_.body[0]);
+    const auto &stm = as< ast::stream_t >(iobj_.body[1]);
 
     // Decode under one boundary: malformed shapes/widths/counts (bad_xref_stream)
     // and decompression/filter failures both become an ordinary parse failure

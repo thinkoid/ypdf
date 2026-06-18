@@ -179,20 +179,18 @@ inline std::string render(const ast::obj_t &o)
     return boost::apply_visitor(render_visitor{}, o);
 }
 
-// Render the *value* of an indirect object whose body ypdf wraps in an array_t
-// (dict + stream -> "<<dict>>\nstream..\nendstream"; a lone value -> the value).
-inline std::string render_body(const ast::obj_t &iobj_obj)
+// Render the body of an indirect object: a dict + stream pair as
+// "<<dict>>\nstream..\nendstream", a lone value as the value itself.  Anything
+// else (a malformed/lenient multi-object body) falls back to the raw scanned
+// sequence rendered as an array literal.
+inline std::string render_body(const ast::sequence_t &body)
 {
-    if (!ast::is< ast::array_t >(iobj_obj))
-        return render(iobj_obj);
-
-    const ast::array_t &body = ast::as< ast::array_t >(iobj_obj);
     if (body.size() == 2 && ast::is< ast::dict_t >(body[0]) &&
         ast::is< ast::stream_t >(body[1]))
         return render(body[0]) + "\n" + render(body[1]);
     if (body.size() == 1)
         return render(body[0]);
-    return render(iobj_obj);
+    return render(ast::obj_t(ast::array_t(body.begin(), body.end())));
 }
 
 } // namespace ypdf::dump

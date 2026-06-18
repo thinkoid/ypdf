@@ -56,10 +56,10 @@ int main(int argc, char **argv)
                 continue; // dedup: first (newest) occurrence wins
 
             ast::iobj_t o = r.fetch(x);
-            if (!ast::is< ast::array_t >(o.obj))
-                continue; // unresolved (a parsed body is always array-wrapped)
+            if (o.body.empty())
+                continue; // unresolved (a resolved body has at least one object)
 
-            lines.emplace_back(num, gen, dump::render_body(o.obj));
+            lines.emplace_back(num, gen, dump::render_body(o.body));
         }
 
         std::sort(lines.begin(), lines.end(), [](const auto &a, const auto &b) {

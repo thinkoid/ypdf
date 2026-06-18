@@ -74,10 +74,8 @@ struct resolver_t
             return {};
 
         ast::iobj_t container = fetch_basic(ast::as< ast::basic_xref_t >(*cx));
-        if (!ast::is< ast::array_t >(container.obj))
-            return {};
 
-        const auto &body = ast::as< ast::array_t >(container.obj);
+        const auto &body = container.body;
         if (body.size() < 2 || !ast::is< ast::dict_t >(body[0]) ||
             !ast::is< ast::stream_t >(body[1]))
             return {};
@@ -119,13 +117,13 @@ struct resolver_t
         if (!ypdf::parser::obj(decoded.cbegin(), ob, de, val, err))
             return {};
 
-        // Wrap as a one-element body so it renders like any other object.
-        ast::array_t wrap;
-        wrap.emplace_back(std::move(val));
+        // One-element body so it renders like any other plain-value object.
+        ast::sequence_t body_;
+        body_.emplace_back(std::move(val));
         return ast::iobj_t{ ast::xref_t(ast::basic_xref_t{ { table[x.pos].first,
                                                              0 },
                                                            0 }),
-                            ast::obj_t(std::move(wrap)) };
+                            std::move(body_) };
     }
 
     static bool has_flate(const ast::dict_t &dict)

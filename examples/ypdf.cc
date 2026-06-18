@@ -271,16 +271,16 @@ inline void do_run_with(const options_t &opts, Xs &&xs)
     for (const auto &x : xs) {
         std::cout << x.xref;
 
-        const auto &arr = as< ast::array_t >(x.obj);
-        ASSERT(arr.size());
+        const auto &body = x.body;
+        ASSERT(body.size());
 
-        const auto &dict = as< ast::dict_t >(arr[0]);
+        const auto &dict = as< ast::dict_t >(body[0]);
         std::cout << dict << std::endl;
 
-        if (1 < arr.size()) {
+        if (1 < body.size()) {
             auto in = make_filtering_istream(opts, dict);
 
-            const auto &stream = as< ast::stream_t >(arr[1]);
+            const auto &stream = as< ast::stream_t >(body[1]);
             in->push(io::array_source(stream.data(), stream.size()));
 
             for (int c; EOF != (c = in->get()); ) {
@@ -350,13 +350,8 @@ fetch(const ast::xref_t &xref, ctx_t &ctx)
 static const ast::dict_t *
 dict_of(const ast::iobj_t &iobj)
 {
-    if (is< ast::array_t >(iobj.obj)) {
-        auto &arr = as< ast::array_t >(iobj.obj);
-
-        if (arr.size() > 1) {
-            return &as< ast::dict_t >(arr[0]);
-        }
-    }
+    if (iobj.body.size() > 1)
+        return &as< ast::dict_t >(iobj.body[0]);
 
     return nullptr;
 }

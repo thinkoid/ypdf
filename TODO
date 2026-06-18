@@ -96,13 +96,26 @@
   - Every parsed body object is appended to =subobjs= until =endobj=.
   - The entire sequence is stored as an =ast::array_t= at lines 37-40.
   - An invalid object such as =1 0 obj 42 43 endobj= is therefore accepted.
+  - DEFERRED BY DESIGN: the parser stays non-validating and still collects 1-n
+    body objects.  The body is now a typed =ast::sequence_t= (see next item), so
+    a separate later layer can enforce arity (1 = value; 2 = dict+stream; else
+    malformed) "with more knowledge" -- without the parser validating.
 
-- [ ] Do not represent every indirect-object body as an array.
+- [X] Do not represent every indirect-object body as an array.
   - Source: =include/ypdf/parser/iobj.cc:28-50=
   - AST declaration: =include/ypdf/parser/ast/iobj.hh:14-18=
   - The AST says an indirect object contains one =obj_t=, but the parser always
     places an artificial array into that slot.
   - Callers must know this undocumented representation convention.
+  - DONE: introduced =ast::sequence_t= (ordered, =: std::vector<obj_t>=) -- a
+    DISTINCT type from =array_t= (the PDF =[ ]= value) so the two never
+    conflate -- and made it the body field: =iobj_t{ xref_t xref; sequence_t
+    body; }= (was =obj_t obj=).  Kept out of the =obj_base_t= variant ("Option
+    B") so =obj_t= stays the eight PDF value types, sequences can't nest, and
+    =apply_visitor= traversal is unchanged.  Consumers (=xrefstm=, =resolve=,
+    =examples/ypdf=, =canonical_dump=, dumpers) updated; the dumper's
+    =size()==1= unwrap hack is gone.  Behaviour-preserving: tests 17/17, sweep
+    oracle unchanged (561 identical / 20 differ), xref-driven dump unchanged.
 
 - [ ] Bind a stream to its preceding dictionary in the AST and grammar.
   - Stream AST: =include/ypdf/parser/ast/stream.hh:13-24=
@@ -310,8 +323,10 @@
 - [ ] Fix PDF version preservation, keyword boundaries, and numeric conversion
   failures.
 - [ ] Introduce a looping whitespace-plus-comments parser.
-- [ ] Reject multiple indirect-object bodies and remove the artificial body
+- [-] Reject multiple indirect-object bodies and remove the artificial body
   array convention.
+  - Array convention removed (=ast::sequence_t= body); rejecting multiple bodies
+    is deferred by design to a later validation layer (parser stays non-validating).
 - [ ] Redesign stream representation and make =/Length= authoritative.
 - [ ] Harden all xref offsets, widths, counts, and =/Prev= traversal.
 - [ ] Replace document-driven assertions and uncaught exceptions with one
