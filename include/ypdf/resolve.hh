@@ -9,12 +9,14 @@
 // compressed object stream (ObjStm), which the linear sweep can't reach.
 
 #include <ypdf/parser.hh>
+#include <ypdf/parser/trivia.hh>
 
 #include <boost/iostreams/device/array.hpp>
 #include <boost/iostreams/filter/zlib.hpp>
 #include <boost/iostreams/filtering_stream.hpp>
 
 #include <iterator>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -61,9 +63,96 @@ struct resolver_t
 
         ast::iobj_t           obj;
         parser::error_ctx_t   err;
-        if (ypdf::parser::iobj(first, it, last, obj, err))
+
+        if (ypdf::parser::iobj(first, it, last, obj, err)) {
+            // A dict+stream whose /Length is an indirect ref was marker-scanned
+            // by the linear parser; now that we hold the catalog, re-frame it
+            // authoritatively (a no-op for well-formed bytes, a correction when
+            // the marker landed early).
+            if (has_indirect_length(obj))
+                if (auto framed = frame_indirect(x))
+                    return std::move(*framed);
             return obj;
+        }
+
+        // The naive parse failed -- the classic case is an indirect-/Length
+        // stream whose binary data contains an "endstream" sequence, which
+        // defeats marker scanning entirely.  Resolving /Length recovers it.
+        if (auto framed = frame_indirect(x))
+            return std::move(*framed);
         return {};
+    }
+
+    // True iff the parsed object is a dict+stream pair whose /Length is an
+    // indirect ref -- the one case the linear sweep could only marker-scan.
+    static bool has_indirect_length(const ast::iobj_t &o)
+    {
+        if (o.body.size() != 2 || !ast::is< ast::dict_t >(o.body[0]) ||
+            !ast::is< ast::stream_t >(o.body[1]))
+            return false;
+        const auto &d = ast::as< ast::dict_t >(o.body[0]);
+        return d.has("/Length") && ast::is< ast::ref_t >(d.at("/Length"));
+    }
+
+    // Resolve an indirect /Length to a byte count.  The length object is a
+    // plain integer (body of one int); anything else is unusable here.
+    std::optional< std::size_t > resolve_length(const ast::ref_t &ref) const
+    {
+        const ast::iobj_t len = fetch(ref);
+        if (len.body.size() == 1 && ast::is< int >(len.body[0])) {
+            const int n = ast::as< int >(len.body[0]);
+            if (n >= 0)
+                return std::size_t(n);
+        }
+        return {};
+    }
+
+    // Parse the object at x.off as a dict followed by a stream, framing the
+    // stream with its /Length resolved through the catalog.  Returns nullopt
+    // unless it really is a dict + indirect-/Length stream we could resolve --
+    // resolve() is the operation that belongs to this layer; the byte-level
+    // parser stays length-only and never sees the model.  (Direct-int /Length
+    // is already the parser's job, so it is intentionally not handled here.)
+    std::optional< ast::iobj_t > frame_indirect(const ast::basic_xref_t &x) const
+    {
+        const char *it = first;
+        std::advance(it, x.off);
+        parser::error_ctx_t err;
+
+        int num = 0, gen = 0;
+        if (!parser::int_(first, it, last, num, err))
+            return {};
+        parser::trivia(first, it, last);
+        if (!parser::int_(first, it, last, gen, err))
+            return {};
+        parser::trivia(first, it, last);
+        if (!parser::keyword(first, it, last, "obj"))
+            return {};
+        parser::trivia(first, it, last);
+
+        ast::obj_t d;
+        if (!parser::obj(first, it, last, d, err) || !ast::is< ast::dict_t >(d))
+            return {};
+
+        const auto &dict = ast::as< ast::dict_t >(d);
+        if (!dict.has("/Length") || !ast::is< ast::ref_t >(dict.at("/Length")))
+            return {};
+
+        const auto len =
+            resolve_length(ast::as< ast::ref_t >(dict.at("/Length")));
+        if (!len)
+            return {};
+
+        parser::trivia(first, it, last);
+
+        ast::stream_t stream;
+        if (!parser::stream_(first, it, last, *len, stream, err))
+            return {};
+
+        ast::sequence_t body;
+        body.emplace_back(std::move(d));
+        body.emplace_back(std::move(stream));
+        return ast::iobj_t{ ast::xref_t(x), std::move(body) };
     }
 
     // Extract object x.pos from the ObjStm whose container is x.stream.
