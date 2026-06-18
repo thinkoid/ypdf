@@ -15,9 +15,11 @@
 
 namespace ypdf::parser {
 
+namespace detail {
+
 // Direct-integer /Length, if present and non-negative -- the only form the
 // linear sweep can honour (an indirect ref needs the xref model).
-static std::optional< std::size_t > direct_length(const ast::dict_t &dict)
+inline std::optional< std::size_t > direct_length(const ast::dict_t &dict)
 {
     if (dict.has("/Length") && ast::is< int >(dict.at("/Length"))) {
         const int n = ast::as< int >(dict.at("/Length"));
@@ -30,7 +32,7 @@ static std::optional< std::size_t > direct_length(const ast::dict_t &dict)
 // Frame a stream against the dictionary that precedes it: direct-int /Length is
 // authoritative, otherwise marker scanning is the recovery path.
 template< typename Iterator >
-static bool bound_stream(Iterator first, Iterator &iter, Iterator last,
+inline bool bound_stream(Iterator first, Iterator &iter, Iterator last,
                          const ast::dict_t &dict, ast::stream_t &attr,
                          error_ctx_t &err)
 {
@@ -43,7 +45,7 @@ static bool bound_stream(Iterator first, Iterator &iter, Iterator last,
 // the dictionary immediately preceding it -- the one place a body object's
 // parse depends on its left context.
 template< typename Iterator >
-static bool body_object(Iterator first, Iterator &iter, Iterator last,
+inline bool body_object(Iterator first, Iterator &iter, Iterator last,
                         const ast::sequence_t &body, ast::obj_t &attr,
                         error_ctx_t &err)
 {
@@ -61,6 +63,8 @@ static bool body_object(Iterator first, Iterator &iter, Iterator last,
 
     return obj(first, iter, last, attr, err);
 }
+
+} // namespace detail
 
 template< typename Iterator >
 bool iobj(Iterator first, Iterator &iter, Iterator last, ast::iobj_t &attr,
@@ -93,7 +97,8 @@ bool iobj(Iterator first, Iterator &iter, Iterator last, ast::iobj_t &attr,
 
                     ast::obj_t subobj;
 
-                    if (!body_object(first, iter, last, body, subobj, err))
+                    if (!detail::body_object(first, iter, last, body, subobj,
+                                             err))
                         return false;
 
                     body.emplace_back(std::move(subobj));
