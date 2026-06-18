@@ -12,6 +12,7 @@ templates = [
     'numeric',
     'obj',
     'ref',
+    'resolve',
     'skip',
     'stream',
     'string',
