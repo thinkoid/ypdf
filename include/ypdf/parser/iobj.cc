@@ -11,8 +11,56 @@
 #include <ypdf/parser/ast/dict.hh>
 
 #include <cstddef>
+#include <optional>
 
 namespace ypdf::parser {
+
+// Direct-integer /Length, if present and non-negative -- the only form the
+// linear sweep can honour (an indirect ref needs the xref model).
+static std::optional< std::size_t > direct_length(const ast::dict_t &dict)
+{
+    if (dict.has("/Length") && ast::is< int >(dict.at("/Length"))) {
+        const int n = ast::as< int >(dict.at("/Length"));
+        if (n >= 0)
+            return std::size_t(n);
+    }
+    return std::nullopt;
+}
+
+// Frame a stream against the dictionary that precedes it: direct-int /Length is
+// authoritative, otherwise marker scanning is the recovery path.
+template< typename Iterator >
+static bool bound_stream(Iterator first, Iterator &iter, Iterator last,
+                         const ast::dict_t &dict, ast::stream_t &attr,
+                         error_ctx_t &err)
+{
+    if (const auto len = direct_length(dict))
+        return stream_(first, iter, last, *len, attr, err);
+    return stream_(first, iter, last, attr, err);
+}
+
+// Parse the next body object.  A stream is not self-delimiting, so it binds to
+// the dictionary immediately preceding it -- the one place a body object's
+// parse depends on its left context.
+template< typename Iterator >
+static bool body_object(Iterator first, Iterator &iter, Iterator last,
+                        const ast::sequence_t &body, ast::obj_t &attr,
+                        error_ctx_t &err)
+{
+    if (!body.empty() && ast::is< ast::dict_t >(body.back()) &&
+        lookahead(iter, last, "stream")) {
+        ast::stream_t stream;
+
+        if (!bound_stream(first, iter, last, ast::as< ast::dict_t >(body.back()),
+                          stream, err))
+            return false;
+
+        attr = std::move(stream);
+        return true;
+    }
+
+    return obj(first, iter, last, attr, err);
+}
 
 template< typename Iterator >
 bool iobj(Iterator first, Iterator &iter, Iterator last, ast::iobj_t &attr,
@@ -43,46 +91,9 @@ bool iobj(Iterator first, Iterator &iter, Iterator last, ast::iobj_t &attr,
                         return true;
                     }
 
-                    //
-                    // Bind a stream to the dictionary that precedes it.  The
-                    // stream is the one PDF object that is not self-delimiting,
-                    // so iobj -- which holds the dict in body.back() -- frames
-                    // it by passing the dict's /Length down as an inherited
-                    // attribute.  A direct-int /Length is authoritative; an
-                    // indirect ref can't be resolved here (that needs the xref
-                    // model, so it belongs to the resolved layer) and an absent
-                    // one leaves nothing to honour -- both fall back to marker
-                    // scanning, which is recovery.
-                    //
-                    if (!body.empty() && ast::is< ast::dict_t >(body.back()) &&
-                        lookahead(iter, last, "stream")) {
-                        const auto &dict = ast::as< ast::dict_t >(body.back());
-
-                        ast::stream_t stream;
-
-                        const bool ok =
-                            dict.has("/Length") &&
-                                    ast::is< int >(dict.at("/Length")) &&
-                                    ast::as< int >(dict.at("/Length")) >= 0
-                                ? stream_(first, iter, last,
-                                          std::size_t(ast::as< int >(
-                                              dict.at("/Length"))),
-                                          stream, err)
-                                : stream_(first, iter, last, stream, err);
-
-                        if (!ok)
-                            return false;
-
-                        body.emplace_back(std::move(stream));
-
-                        trivia(first, iter, last);
-
-                        continue;
-                    }
-
                     ast::obj_t subobj;
 
-                    if (!obj(first, iter, last, subobj, err))
+                    if (!body_object(first, iter, last, body, subobj, err))
                         return false;
 
                     body.emplace_back(std::move(subobj));
