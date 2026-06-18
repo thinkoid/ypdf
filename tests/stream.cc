@@ -48,4 +48,37 @@ BOOST_DATA_TEST_CASE(stream_, data::make(stream_dataset), s, dat, success)
         BOOST_TEST(std::string(attr.begin(), attr.end()) == dat);
 }
 
+// /Length-authoritative framing: take exactly len bytes, with marker scanning
+// only as recovery when the count doesn't land on "endstream".
+static const std::vector< std::tuple< std::string, std::size_t, std::string,
+                                      bool > >
+stream_len_dataset {
+    //   input                                  len  data               success
+    { "stream\nhello\nendstream",               5,  "hello",            true  }, // exact
+    { "stream\nendstream",                      0,  "",                 true  }, // zero-length
+    // marker hazard: data legally contains "endstream"; /Length keeps it whole
+    // whereas a bare marker scan would truncate at the embedded keyword.
+    { "stream\nab endstream cd\nendstream",     15, "ab endstream cd",  true  },
+    // wrong /Length (too small): doesn't land on "endstream" -> marker recovery.
+    { "stream\nhello\nendstream",               2,  "hello",            true  },
+    // /Length past EOF: can't honour it -> marker recovery.
+    { "stream\nhi\nendstream",                  100,"hi",               true  },
+};
+
+BOOST_DATA_TEST_CASE(stream_len, data::make(stream_len_dataset), s, len, dat,
+                     success)
+{
+    auto first = s.begin(), iter = first, last = s.end();
+
+    ast::stream_t attr;
+    ypdf::parser::error_ctx_t err;
+    const auto    result =
+        ypdf::parser::stream_(first, iter, last, len, attr, err);
+
+    BOOST_TEST(result == success);
+
+    if (result && success)
+        BOOST_TEST(std::string(attr.begin(), attr.end()) == dat);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

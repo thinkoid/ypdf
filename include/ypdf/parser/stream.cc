@@ -5,6 +5,9 @@
 #include <ypdf/parser/eol.hh>
 #include <ypdf/parser/error.hh>
 
+#include <cstddef>
+#include <iterator>
+
 namespace ypdf::parser {
 
 template< typename Iterator >
@@ -55,6 +58,55 @@ bool stream_(Iterator first, Iterator &iter, Iterator last, ast::stream_t &attr,
     }
 
     return eol(first, iter, last) && streambuf_(first, iter, last, attr, err);
+}
+
+template< typename Iterator >
+bool streambuf_(Iterator first, Iterator &iter, Iterator last, std::size_t len,
+                ast::stream_t &attr, error_ctx_t &err)
+{
+    {
+        //
+        // /Length is authoritative: take exactly len bytes, then require the
+        // "endstream" marker (modulo the optional EOL that is PDF syntax, not
+        // data).  If the count doesn't land on "endstream", /Length was wrong
+        // -- discard the attempt and fall through to marker scanning, which is
+        // recovery only.
+        //
+        YPDF_ITERATOR_GUARD(iter);
+
+        if (std::size_t(std::distance(iter, last)) >= len) {
+            ast::stream_t str;
+
+            for (std::size_t i = 0; i < len; ++i, ++iter)
+                str.emplace_back(*iter);
+
+            eol(first, iter, last);
+
+            if (lit(first, iter, last, "endstream")) {
+                attr = std::move(str);
+                YPDF_PARSE_SUCCESS;
+            }
+        }
+    }
+
+    return streambuf_(first, iter, last, attr, err);
+}
+
+template< typename Iterator >
+bool stream_(Iterator first, Iterator &iter, Iterator last, std::size_t len,
+             ast::stream_t &attr, error_ctx_t &err)
+{
+    {
+        YPDF_ITERATOR_GUARD(iter);
+
+        if (!keyword(first, iter, last, "stream"))
+            return fail(first, iter, err, "stream keyword");
+
+        YPDF_ITERATOR_RELEASE;
+    }
+
+    return eol(first, iter, last) &&
+           streambuf_(first, iter, last, len, attr, err);
 }
 
 } // ypdf::parser

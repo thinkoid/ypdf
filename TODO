@@ -117,26 +117,51 @@
     =size()==1= unwrap hack is gone.  Behaviour-preserving: tests 17/17, sweep
     oracle unchanged (561 identical / 20 differ), xref-driven dump unchanged.
 
-- [ ] Bind a stream to its preceding dictionary in the AST and grammar.
+  Items 12-14 below landed together as one change: the stream is the one PDF
+  object that is not self-delimiting, so binding it to its dict (12), framing it
+  by =/Length= (13), and demoting marker scanning to recovery (14) are one
+  cohesive design, not three independent edits.
+
+- [X] Bind a stream to its preceding dictionary in the AST and grammar.
   - Stream AST: =include/ypdf/parser/ast/stream.hh:13-24=
   - Generic stream recognition: =include/ypdf/parser/obj.cc:56-63=
   - Current indirect-object assembly: =include/ypdf/parser/iobj.cc:28-50=
   - A stream currently exists as a standalone byte-vector object rather than
     as dictionary-plus-bytes, even though the dictionary defines its length,
     filters, and other semantics.
+  - DONE: structural binding was already achieved by the =sequence_t= body
+    (dict and stream are adjacent =body[0]=/=body[1]=).  Grammar binding added
+    in =iobj.cc=: when =body.back()= is a dict and "stream" follows, iobj frames
+    the stream itself (rather than via generic =obj()=), passing the dict's
+    =/Length= down as an INHERITED ATTRIBUTE.  Recursive descent threads this as
+    a function argument -- the thing LR/LALR makes awkward (stack-peeking) is
+    native here.  =obj.cc= case 's' stays as the bare/no-dict recovery route.
 
-- [ ] Parse stream data using the stream dictionary's =/Length=.
+- [X] Parse stream data using the stream dictionary's =/Length=.
   - Source: =include/ypdf/parser/stream.cc:9-39=
   - The parser scans for optional EOL followed by the literal =endstream= at
     lines 15-36.
   - Binary stream data can legally contain an =endstream=-like byte sequence,
     causing premature termination.
+  - DONE: added length-aware =stream_=/=streambuf_= overloads (take exactly len
+    bytes, then require "endstream" modulo EOL).  iobj passes a DIRECT-INT
+    =/Length= (authoritative).  An INDIRECT =/Length= can't be resolved on the
+    linear-sweep path (no catalog; the length object may not be parsed yet) --
+    that resolution is an operation on the xref model and so belongs to the
+    resolved layer (=resolve.hh=), not the byte-level parser.  New
+    =tests/stream.cc::stream_len= proves authoritative framing survives an
+    embedded "endstream" (the marker hazard), which the masked oracle can't see.
 
-- [ ] Do not treat marker scanning as authoritative stream framing.
+- [X] Do not treat marker scanning as authoritative stream framing.
   - Source: =include/ypdf/parser/stream.cc:19-30=
   - The comment explicitly states that the linear parser cannot resolve an
     indirect =/Length= and therefore uses =endstream= as the terminator.
   - This should be a recovery strategy, not the normal correctness path.
+  - DONE: the length-aware =streambuf_= uses a guarded attempt -- if the byte
+    count doesn't land on "endstream" (wrong/absent =/Length=, or len past EOF)
+    it restores the iterator and falls back to the marker-scanning overload.
+    Marker scanning is now recovery, not the correctness path, wherever a
+    usable =/Length= exists.  Covered by =stream_len= recovery cases.
 
 - [X] Remove the duplicated include.
   - Source: =include/ypdf/parser/iobj.cc:4-5=
