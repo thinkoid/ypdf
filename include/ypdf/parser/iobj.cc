@@ -19,7 +19,7 @@ namespace detail {
 
 // Direct-integer /Length, if present and non-negative -- the only form the
 // linear sweep can honour (an indirect ref needs the xref model).
-inline std::optional< std::size_t > direct_length(const ast::dict_t &dict)
+inline std::optional< std::size_t > length_of(const ast::dict_t &dict)
 {
     if (dict.has("/Length") && ast::is< int >(dict.at("/Length"))) {
         const int n = ast::as< int >(dict.at("/Length"));
@@ -36,7 +36,7 @@ inline bool bound_stream(Iterator first, Iterator &iter, Iterator last,
                          const ast::dict_t &dict, ast::stream_t &attr,
                          error_ctx_t &err)
 {
-    if (const auto len = direct_length(dict))
+    if (const auto len = length_of(dict))
         return stream_(first, iter, last, *len, attr, err);
     return stream_(first, iter, last, attr, err);
 }
@@ -45,9 +45,9 @@ inline bool bound_stream(Iterator first, Iterator &iter, Iterator last,
 // the dictionary immediately preceding it -- the one place a body object's
 // parse depends on its left context.
 template< typename Iterator >
-inline bool body_object(Iterator first, Iterator &iter, Iterator last,
-                        const ast::sequence_t &body, ast::obj_t &attr,
-                        error_ctx_t &err)
+inline bool iobj(Iterator first, Iterator &iter, Iterator last,
+                 const ast::sequence_t &body, ast::obj_t &attr,
+                 error_ctx_t &err)
 {
     if (!body.empty() && ast::is< ast::dict_t >(body.back()) &&
         lookahead(iter, last, "stream")) {
@@ -97,8 +97,7 @@ bool iobj(Iterator first, Iterator &iter, Iterator last, ast::iobj_t &attr,
 
                     ast::obj_t subobj;
 
-                    if (!detail::body_object(first, iter, last, body, subobj,
-                                             err))
+                    if (!detail::iobj(first, iter, last, body, subobj, err))
                         return false;
 
                     body.emplace_back(std::move(subobj));
