@@ -13,6 +13,7 @@ templates = [
     'numeric',
     'jbig2_input_test',
     'jpx_input_test',
+    'lzw_input_test',
     'obj',
     'ref',
     'resolve',

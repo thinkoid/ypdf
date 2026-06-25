@@ -51,7 +51,11 @@ struct lzw_input_filter_t : ::boost::iostreams::input_filter, lzw_filter_base_t
             } break;
             }
 
-            if (bits < max_bits && (1UL << bits) - 1 <= next)
+            // PDF LZWDecode uses EarlyChange=1 by default: widen the code one
+            // step before the table actually fills (at 2^bits-1, not 2^bits).
+            // The width is checked here, before this code's entry is appended
+            // (next is the pre-append count), so the threshold is 2^bits-2.
+            if (bits < max_bits && (1UL << bits) - 2 <= next)
                 ++bits;
 
             if (prev && !prev->empty() && (1UL << max_bits) > next)
