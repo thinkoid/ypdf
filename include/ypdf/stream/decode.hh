@@ -205,7 +205,7 @@ decode(const ast::dict_t &dict, const std::string &raw,
         } else if (n == "/JBIG2Decode") {
             std::vector< unsigned char > globals;
             if (pd && pd->has("/JBIG2Globals")) {
-                std::string g = env.stream_bytes(env.resolve(pd->at("/JBIG2Globals")));
+                std::string g = env.stream_bytes(pd->at("/JBIG2Globals"));
                 globals.assign(g.begin(), g.end());
             }
             pushers.push_back([globals](io::filtering_istream &s) {
