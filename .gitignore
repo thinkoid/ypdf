@@ -88,3 +88,4 @@ stamp-h1
 /examples/xrefs
 /.cache/
 /compile_commands.json
+/subprojects/.wraplock
