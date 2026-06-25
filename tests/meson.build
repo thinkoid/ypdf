@@ -10,12 +10,16 @@ templates = [
     'lookahead',
     'name',
     'numeric',
+    'jbig2_input_test',
+    'jpx_input_test',
     'obj',
     'ref',
     'resolve',
+    'runlength_input_test',
     'skip',
     'stream',
     'string',
+    'tiff_predictor_input_test',
     'xref' ]
 
 foreach template : templates
@@ -23,6 +27,7 @@ foreach template : templates
         template + '_exe', template + '.cc',
         include_directories : includes,
         link_with : libypdf,
-        dependencies : [ boost_deps, libturbojpeg_dep, libjpeg_dep ])
+        dependencies : [ boost_deps, libturbojpeg_dep, libjpeg_dep,
+                         jbig2dec_dep, openjpeg_dep ])
     test(template + '_test', exe)
 endforeach

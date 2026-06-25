@@ -69,6 +69,10 @@ install_headers(
     'ypdf/stream/lzw_filter_base.hh',
     'ypdf/stream/lzw_input_filter.hh',
     'ypdf/stream/lzw_output_filter.hh',
-    'ypdf/stream/png_predictor_input_filter.hh'
+    'ypdf/stream/runlength_input_filter.hh',
+    'ypdf/stream/png_predictor_input_filter.hh',
+    'ypdf/stream/tiff_predictor_input_filter.hh',
+    'ypdf/stream/jbig2_input_filter.hh',
+    'ypdf/stream/jpx_input_filter.hh'
     )
 

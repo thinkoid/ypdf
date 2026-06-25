@@ -15,9 +15,16 @@
 #include <ypdf/stream/lzw_input_filter.hh>
 #include <ypdf/stream/lzw_output_filter.hh>
 
+#include <ypdf/stream/runlength_input_filter.hh>
+
 #include <ypdf/stream/dct_input_filter.hh>
+
 #include <ypdf/stream/png_predictor_input_filter.hh>
+#include <ypdf/stream/tiff_predictor_input_filter.hh>
 
 #include <ypdf/stream/ccittfax_input_filter.hh>
+
+#include <ypdf/stream/jbig2_input_filter.hh>
+#include <ypdf/stream/jpx_input_filter.hh>
 
 #endif // YPDF_STREAM_HH
