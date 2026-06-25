@@ -4,6 +4,7 @@
 #include <ypdf/parser/stream.hh>
 #include <ypdf/parser/eol.hh>
 #include <ypdf/parser/error.hh>
+#include <ypdf/parser/skip.hh>
 
 #include <cstddef>
 #include <iterator>
@@ -67,10 +68,12 @@ bool streambuf_(Iterator first, Iterator &iter, Iterator last, std::size_t len,
     {
         //
         // /Length is authoritative: take exactly len bytes, then require the
-        // "endstream" marker (modulo the optional EOL that is PDF syntax, not
-        // data).  If the count doesn't land on "endstream", /Length was wrong
-        // -- discard the attempt and fall through to marker scanning, which is
-        // recovery only.
+        // "endstream" marker.  Any whitespace between the data and the marker
+        // is PDF framing, not data -- skip a whole run of it (a lone EOL is the
+        // norm, but malformed files put extra spaces/EOLs there, and trusting
+        // /Length means we must not fold those into the stream).  If the marker
+        // still doesn't follow, /Length was wrong -- discard the attempt and
+        // fall through to marker scanning, which is recovery only.
         //
         YPDF_ITERATOR_GUARD(iter);
 
@@ -80,7 +83,7 @@ bool streambuf_(Iterator first, Iterator &iter, Iterator last, std::size_t len,
             for (std::size_t i = 0; i < len; ++i, ++iter)
                 str.emplace_back(*iter);
 
-            eol(first, iter, last);
+            skipws(first, iter, last);
 
             if (lit(first, iter, last, "endstream")) {
                 attr = std::move(str);
