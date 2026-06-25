@@ -5,6 +5,7 @@ templates = [
     'asciihex_input_test',
     'asciihex_output_test',
     'comment',
+    'decode_test',
     'eol',
     'lit',
     'lookahead',
@@ -28,6 +29,6 @@ foreach template : templates
         include_directories : includes,
         link_with : libypdf,
         dependencies : [ boost_deps, libturbojpeg_dep, libjpeg_dep,
-                         jbig2dec_dep, openjpeg_dep ])
+                         ccittfax_dep, jbig2dec_dep, openjpeg_dep ])
     test(template + '_test', exe)
 endforeach
