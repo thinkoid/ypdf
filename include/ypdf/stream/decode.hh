@@ -80,12 +80,13 @@ using pusher_t = std::function< void(boost::iostreams::filtering_istream &) >;
 
 } // namespace detail
 
-// Decode <raw> per <dict>'s /Filter chain.  Returns the decoded bytes, raw
-// unchanged when there is no filter, or nullopt when the chain names an unknown
-// filter or the decode fails (so callers can skip rather than emit garbage).
-inline std::optional< std::string >
-decode(const ast::dict_t &dict, const std::string &raw,
-       const decode_env &env = {})
+// Push <dict>'s /Filter chain (honouring /DecodeParms) onto the input filter
+// stream <s>, in decode order; the caller pushes the byte source afterwards and
+// then reads.  Returns false if the chain names an unknown filter.  Shared by
+// decode() and by the xref-stream and object-stream decoders, so every site
+// stacks the same filters.
+inline bool push_filters(boost::iostreams::filtering_istream &s,
+                         const ast::dict_t &dict, const decode_env &env = {})
 {
     namespace io = boost::iostreams;
     using detail::param_bool;
@@ -99,7 +100,7 @@ decode(const ast::dict_t &dict, const std::string &raw,
     else if (dict.has("/F"))
         fobj = env.resolve(dict.at("/F"));
     else
-        return raw; // no filter: decoded == raw
+        return true; // no filter: nothing to push
 
     std::vector< ast::name_t > names;
     if (ast::is< ast::name_t >(fobj)) {
@@ -108,11 +109,11 @@ decode(const ast::dict_t &dict, const std::string &raw,
         for (const auto &e : ast::as< ast::array_t >(fobj)) {
             ast::obj_t r = env.resolve(e);
             if (!ast::is< ast::name_t >(r))
-                return std::nullopt;
+                return false;
             names.push_back(ast::as< ast::name_t >(r));
         }
     } else {
-        return std::nullopt;
+        return false;
     }
 
     // /DecodeParms (or /DP), parallel to /Filter; pad with nulls.
@@ -216,16 +217,30 @@ decode(const ast::dict_t &dict, const std::string &raw,
                 s.push(iostreams::jpx_input_filter_t());
             });
         } else {
-            return std::nullopt; // unknown filter
+            return false; // unknown filter
         }
     }
 
-    try {
-        io::filtering_istream s;
-        for (auto it = pushers.rbegin(); it != pushers.rend(); ++it)
-            (*it)(s);
-        s.push(io::array_source(raw.data(), raw.size()));
+    for (auto it = pushers.rbegin(); it != pushers.rend(); ++it)
+        (*it)(s);
+    return true;
+}
 
+// Decode <raw> per <dict>'s /Filter chain.  Returns the decoded bytes, raw
+// unchanged when there is no filter, or nullopt when the chain names an unknown
+// filter or the decode fails (so callers can skip rather than emit garbage).
+inline std::optional< std::string >
+decode(const ast::dict_t &dict, const std::string &raw,
+       const decode_env &env = {})
+{
+    namespace io = boost::iostreams;
+
+    io::filtering_istream s;
+    if (!push_filters(s, dict, env))
+        return std::nullopt;
+
+    try {
+        s.push(io::array_source(raw.data(), raw.size()));
         std::string out{ std::istreambuf_iterator< char >(s),
                          std::istreambuf_iterator< char >() };
         if (s.bad())

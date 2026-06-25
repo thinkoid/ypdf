@@ -8,6 +8,7 @@
 #include <ypdf/parser/ast/obj.hh>
 
 #include <ypdf/stream.hh>
+#include <ypdf/stream/decode.hh>
 
 #include <exception>
 
@@ -94,26 +95,15 @@ template< typename T > inline auto to_array(const ast::obj_t &obj)
 
 inline auto make_filtering_istream(const ast::dict_t &dict)
 {
-    using namespace ranges;
     namespace io = ::boost::iostreams;
 
     auto ptr = std::make_unique< io::filtering_istream >();
 
-    if (dict.has("/Filter")) {
-        for (const auto &filter : to_array< ast::name_t >(dict.at("/Filter"))) {
-            if (filter == "/FlateDecode") {
-                ptr->push(io::zlib_decompressor());
-            } else if (filter == "/ASCII85Decode") {
-                ptr->push(iostreams::ascii85_input_filter_t());
-            } else if (filter == "/LZWDecode") {
-                ptr->push(iostreams::lzw_input_filter_t());
-            } else if (filter == "/DCTDecode") {
-                ptr->push(iostreams::dct_input_filter_t());
-            } else {
-                throw bad_xref_stream{ "unsupported xref-stream filter" };
-            }
-        }
-    }
+    // Stack the full /Filter chain, honouring /DecodeParms (notably the PNG/TIFF
+    // /Predictor that almost every cross-reference stream uses).  The caller
+    // pushes the byte source and reads the W-fields.
+    if (!ypdf::stream::push_filters(*ptr, dict))
+        throw bad_xref_stream{ "unsupported xref-stream filter" };
 
     return ptr;
 }

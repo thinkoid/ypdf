@@ -10,6 +10,7 @@
 
 #include <ypdf/parser.hh>
 #include <ypdf/parser/trivia.hh>
+#include <ypdf/stream/decode.hh>
 
 #include <boost/iostreams/device/array.hpp>
 #include <boost/iostreams/filter/zlib.hpp>
@@ -215,29 +216,40 @@ struct resolver_t
                             std::move(body_) };
     }
 
-    static bool has_flate(const ast::dict_t &dict)
-    {
-        if (!dict.has("/Filter"))
-            return false;
-        const auto &f = dict.at("/Filter");
-        if (ast::is< ast::name_t >(f))
-            return ast::as< ast::name_t >(f) == "/FlateDecode";
-        if (ast::is< ast::array_t >(f))
-            for (const auto &e : ast::as< ast::array_t >(f))
-                if (ast::is< ast::name_t >(e) &&
-                    ast::as< ast::name_t >(e) == "/FlateDecode")
-                    return true;
-        return false;
-    }
-
-    static std::string inflate(const ast::dict_t &dict, const ast::stream_t &raw)
+    // Decode an object stream's raw bytes through its full /Filter chain
+    // (FlateDecode + /Predictor in practice, but any supported filter), reusing
+    // the shared dispatcher so this path stays in step with the others.  An
+    // unknown filter degrades to the raw bytes (best-effort), matching the prior
+    // lenient behaviour.
+    std::string inflate(const ast::dict_t &dict, const ast::stream_t &raw) const
     {
         namespace io = boost::iostreams;
-        if (!has_flate(dict))
-            return std::string(raw.begin(), raw.end()); // best-effort: unfiltered
+
+        ypdf::stream::decode_env env;
+        env.resolve = [this](const ast::obj_t &o) -> ast::obj_t {
+            if (ast::is< ast::ref_t >(o)) {
+                ast::iobj_t io = fetch(ast::as< ast::ref_t >(o));
+                if (!io.body.empty())
+                    return io.body[0];
+                return ast::obj_t(ast::null_t{});
+            }
+            return o;
+        };
+        env.stream_bytes = [this](const ast::obj_t &o) -> std::string {
+            if (!ast::is< ast::ref_t >(o))
+                return {};
+            ast::iobj_t io = fetch(ast::as< ast::ref_t >(o));
+            if (io.body.size() == 2 && ast::is< ast::stream_t >(io.body[1])) {
+                const auto &s = ast::as< ast::stream_t >(io.body[1]);
+                return std::string(s.begin(), s.end());
+            }
+            return {};
+        };
 
         io::filtering_istream in;
-        in.push(io::zlib_decompressor());
+        if (!ypdf::stream::push_filters(in, dict, env))
+            return std::string(raw.begin(), raw.end()); // best-effort: as-is
+
         in.push(io::array_source(raw.data(), raw.size()));
         return std::string(std::istreambuf_iterator< char >(in),
                            std::istreambuf_iterator< char >());
