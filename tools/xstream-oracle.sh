@@ -22,7 +22,7 @@ ypdf_root=$(cd "$(dirname "$0")/.." && pwd)
 xpdf_root=$(cd "$ypdf_root/../xpdf" 2>/dev/null && pwd || true)
 
 xdump=${PDFSTREAMDUMP:-$xpdf_root/build/tools/pdfstreamdump}
-ydump=${YPDFSTREAMDUMP:-$ypdf_root/builddir/tools/ypdf-stream-dump}
+ydump=${YPDFSTREAMDUMP:-$ypdf_root/build/tools/ypdf-stream-dump}
 
 if [ $# -gt 0 ]; then
     dirs=("$@")

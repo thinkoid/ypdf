@@ -21,7 +21,7 @@ xpdf_root=$(cd "$ypdf_root/../xpdf" 2>/dev/null && pwd || true)
 pdfalo_root=$(cd "$ypdf_root/../pdfalo" 2>/dev/null && pwd || true)
 
 pdfobjdump=${PDFOBJDUMP:-$xpdf_root/build/tools/pdfobjdump}
-ypdfdump=${YPDFDUMP:-$ypdf_root/builddir/tools/ypdf-dump}
+ypdfdump=${YPDFDUMP:-$ypdf_root/build/tools/ypdf-dump}
 pdfalodump=${PDFALODUMP:-$pdfalo_root/build/tools/pdfalo-dump}
 
 if [ $# -gt 0 ]; then
