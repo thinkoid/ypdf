@@ -199,7 +199,10 @@ inline void do_run_with(const options_t &opts, Xs &&xs)
 static const ast::dict_t *
 dict_of(const ast::iobj_t &iobj)
 {
-    if (iobj.body.size() > 1)
+    // A plain object's body is its single value; a stream's is dict + stream.
+    // Either way the dict, when present, is body[0] -- but a one-element body
+    // may hold any value (int, array, ...), so guard the type before casting.
+    if (!iobj.body.empty() && ast::is< ast::dict_t >(iobj.body[0]))
         return &as< ast::dict_t >(iobj.body[0]);
 
     return nullptr;
