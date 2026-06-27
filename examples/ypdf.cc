@@ -6,6 +6,9 @@
 #include "ypdf/parser/ast/xref.hh"
 namespace ast = ypdf::parser::ast;
 
+#include <ypdf/resolve.hh>
+#include <ypdf/stream/decode.hh>
+
 #include "io.hh"
 #include "options.hh"
 
@@ -26,14 +29,9 @@ namespace fs = std::filesystem;
 namespace io = ::boost::iostreams;
 
 #include <range/v3/algorithm/find.hpp>
-#include <range/v3/algorithm/find_if.hpp>
 #include <range/v3/algorithm/for_each.hpp>
 #include <range/v3/view/filter.hpp>
 using namespace ranges;
-
-#include <boost/hana/functional/overload.hpp>
-#include <boost/hana/functional/partial.hpp>
-namespace hana = boost::hana;
 
 ////////////////////////////////////////////////////////////////////////
 
@@ -105,69 +103,18 @@ private:
     bool eof_ = false;
 };
 
-template< typename T > inline auto to_array(const ast::obj_t &obj)
-{
-    using namespace ranges;
-
-    std::vector< T > xs;
-
-    if (is< ast::array_t >(obj)) {
-        auto rng = as< ast::array_t >(obj)
-            | views::transform([](auto &x) { return as< T >(x); });
-        copy(rng, ranges::back_inserter(xs));
-    } else if (is< T >(obj)) {
-        xs.push_back(as< T >(obj));
-    } else {
-        ASSERT(0);
-    }
-
-    return xs;
-};
-
 } // namespace example
 
 static auto
 make_filtering_istream(const options_t &opts, const ast::dict_t &dict)
 {
-    namespace io_ = ypdf::iostreams;
-
     auto ptr = std::make_unique< io::filtering_istream >();
 
-    if (opts.have("deflate") && dict.has("/Filter")) {
-        for (auto &filter : example::to_array< ast::name_t >(dict.at("/Filter"))) {
-            if (filter == "/FlateDecode") {
-                ptr->push(io::zlib_decompressor());
-            } else if (filter == "/ASCII85Decode") {
-                ptr->push(io_::ascii85_input_filter_t());
-            } else if (filter == "/LZWDecode") {
-                ptr->push(io_::lzw_input_filter_t());
-            } else if (filter == "/DCTDecode") {
-                ptr->push(io_::dct_input_filter_t());
-            } else if (filter == "/CCITTFaxDecode") {
-                cf_params_t params = { };
-
-                auto int_param = [&](const char *key, int def) {
-                    return dict.has(key) ? ast::as< int >(dict.at(key)) : def;
-                };
-
-                auto bool_param = [&](const char *key, bool def) {
-                    return dict.has(key) ? ast::as< bool >(dict.at(key)) : def;
-                };
-
-                params.k                  = int_param("/K",       0);
-                params.columns            = int_param("/Columns",  1728);
-                params.rows               = int_param("/Rows",     0);
-                params.end_of_line        = bool_param("/EndOfLine",       false);
-                params.encoded_byte_align = bool_param("/EncodedByteAlign", false);
-                params.end_of_block       = bool_param("/EndOfBlock",       true);
-                params.black_is_1         = bool_param("/BlackIs1",         false);
-
-                ptr->push(io_::ccittfax_input_filter_t(params));
-            } else {
-                throw std::runtime_error("unsupported filter");
-            }
-        }
-    }
+    // Build the stream's filter chain through the shared dispatcher so the
+    // example honours exactly the filters (and /DecodeParms) the library does.
+    if (opts.have("deflate") && dict.has("/Filter"))
+        if (!ypdf::stream::push_filters(*ptr, dict))
+            throw std::runtime_error("unsupported filter");
 
     return ptr;
 }
@@ -295,58 +242,6 @@ inline void do_run_with(const options_t &opts, Xs &&xs)
     }
 }
 
-ast::iobj_t
-fetch(const ast::basic_xref_t &xref, ctx_t &ctx)
-{
-    using ypdf::parser::iobj;
-    
-    auto first = ctx.source()->data();
-    std::advance(first, xref.off);
-
-    auto iter = first, end = first;
-    std::advance(end, ctx.source()->size());
-    
-    ast::iobj_t x;
-    ypdf::parser::error_ctx_t err;
-
-    if (iobj(first, iter, end, x, err))
-        return x;
-
-    return { };
-}
-
-static const ast::basic_xref_t *
-find(const std::vector< ast::xref_t > &xs, const ast::ref_t &ref)
-{
-    using ranges::find_if;
-    using ranges::end;
-
-    auto iter = find_if(xs, [&](auto &x) { return x == ref; });
-    return iter == end(xs) ? nullptr : &as< ast::basic_xref_t >(*iter);
-}
-
-static ast::iobj_t
-fetch(const ast::stream_xref_t &xref, ctx_t &ctx)
-{
-    if (auto ptr = ::find(ctx.catalog(), xref.stream)) {
-        return fetch(*ptr, ctx);
-    }
-
-    return { };
-}
-
-static ast::iobj_t
-fetch(const ast::xref_t &xref, ctx_t &ctx)
-{
-    using result_type = ast::iobj_t;
-
-    auto visitor = hana::overload(
-        [&](const ast::free_xref_t &) { return result_type{ }; },
-        [&](const auto &arg) { return fetch(arg, ctx); });
-
-    return boost::apply_visitor(visitor, xref);
-}
-
 static const ast::dict_t *
 dict_of(const ast::iobj_t &iobj)
 {
@@ -371,10 +266,14 @@ static void run_with(const options_t &opts)
 {
     ctx_t ctx(opts["input"].as< std::string >());
 
+    const char *first = ctx.source()->data();
+    ypdf::resolve::resolver_t resolver{
+        first, first + ctx.source()->size(), ctx.catalog() };
+
     auto xs = ctx.xrefs() | views::filter(
         [](const auto &arg) { return !ast::is< ast::free_xref_t >(arg); });
 
-    auto resolve = [&](const ast::xref_t &xref) { return fetch(xref, ctx); };
+    auto resolve = [&](const ast::xref_t &xref) { return resolver.fetch(xref); };
 
     if (opts.have("ref")) {
         auto xs0 = xs
