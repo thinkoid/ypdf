@@ -74,25 +74,6 @@ template< typename T, size_t N > inline auto to_tuple_array(const ast::obj_t &ob
     return rng | to< result_type >();
 }
 
-template< typename T > inline auto to_array(const ast::obj_t &obj)
-{
-    using namespace ranges;
-
-    std::vector< T > xs;
-
-    if (is< ast::array_t >(obj)) {
-        copy(as< ast::array_t >(obj) |
-                 views::transform([](const auto &x) { return ast::as< T >(x); }),
-             ranges::back_inserter(xs));
-    } else if (ast::is< T >(obj)) {
-        xs.push_back(ast::as< T >(obj));
-    } else {
-        throw bad_xref_stream{ "xref stream /Filter has unexpected shape" };
-    }
-
-    return xs;
-};
-
 inline auto make_filtering_istream(const ast::dict_t &dict)
 {
     namespace io = ::boost::iostreams;

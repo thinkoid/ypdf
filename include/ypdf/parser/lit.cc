@@ -3,7 +3,6 @@
 
 #include <ypdf/parser/character.hh>
 #include <ypdf/parser/lit.hh>
-#include <ypdf/parser/iterator_guard.hh>
 
 namespace ypdf::parser {
 

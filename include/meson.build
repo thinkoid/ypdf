@@ -23,7 +23,6 @@ install_headers(
     'ypdf/parser/character.hh',
     'ypdf/parser/comment.cc',
     'ypdf/parser/comment.hh',
-    'ypdf/parser/ctype.cc',
     'ypdf/parser/ctype.hh',
     'ypdf/parser/dict.cc',
     'ypdf/parser/dict.hh',
