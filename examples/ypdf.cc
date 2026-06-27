@@ -1,6 +1,5 @@
 // -*- mode: c++; -*-
 
-#include <type_traits>
 #include <ypdf/ypdf.hh>
 
 #include "ypdf/parser/ast/xref.hh"
@@ -12,24 +11,17 @@ namespace ast = ypdf::parser::ast;
 #include "io.hh"
 #include "options.hh"
 
-#include <algorithm>
 #include <iostream>
-#include <optional>
-#include <tuple>
 
 #include <filesystem>
 namespace fs = std::filesystem;
 
-#include <boost/none.hpp>
 #include <boost/iostreams/concepts.hpp>
 #include <boost/iostreams/stream.hpp>
 #include <boost/iostreams/filtering_stream.hpp>
-#include <boost/iostreams/device/file.hpp>
 #include <boost/iostreams/device/mapped_file.hpp>
 namespace io = ::boost::iostreams;
 
-#include <range/v3/algorithm/find.hpp>
-#include <range/v3/algorithm/for_each.hpp>
 #include <range/v3/view/filter.hpp>
 using namespace ranges;
 
@@ -171,44 +163,6 @@ private:
     io::stream< io::mapped_file_source > source_;
     std::vector< ast::xref_t > xrefs_;
 };
-
-template< typename Iterator >
-bool parse(Iterator first, Iterator &iter, Iterator last,
-           ast::dict_t &attr)
-{
-    using ypdf::parser::comment;
-    using ypdf::parser::dictionary;
-    using ypdf::parser::int_;
-    using ypdf::parser::lit;
-    using ypdf::parser::lookahead;
-    using ypdf::parser::skipws;
-
-    ypdf::parser::error_ctx_t err;
-
-    int num;
-    if (int_(first, iter, last, num, err)) {
-        skipws(first, iter, last);
-
-        int gen = 0;
-        if (int_(first, iter, last, gen, err)) {
-            skipws(first, iter, last);
-
-            if (lit(first, iter, last, "obj")) {
-                skipws(first, iter, last);
-                comment(first, iter, last);
-
-                if (lookahead(iter, last, "<<")) {
-                    ast::dict_t dict;
-
-                    if (dictionary(first, iter, last, dict, err))
-                        return attr = std::move(dict), true;
-                }
-            }
-        }
-    }
-    
-    return false;
-}
 
 template< typename Xs >
 inline void do_run_with(const options_t &opts, Xs &&xs)
