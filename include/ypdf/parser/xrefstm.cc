@@ -74,21 +74,6 @@ template< typename T, size_t N > inline auto to_tuple_array(const ast::obj_t &ob
     return rng | to< result_type >();
 }
 
-inline auto make_filtering_istream(const ast::dict_t &dict)
-{
-    namespace io = ::boost::iostreams;
-
-    auto ptr = std::make_unique< io::filtering_istream >();
-
-    // Stack the full /Filter chain, honouring /DecodeParms (notably the PNG/TIFF
-    // /Predictor that almost every cross-reference stream uses).  The caller
-    // pushes the byte source and reads the W-fields.
-    if (!ypdf::stream::push_filters(*ptr, dict))
-        throw bad_xref_stream{ "unsupported xref-stream filter" };
-
-    return ptr;
-}
-
 inline auto xrefstm_W(const ast::dict_t &dict) -> std::tuple< int, int, int >
 {
     // /W is required: exactly three non-negative field widths.
@@ -221,10 +206,9 @@ inline auto xrefstm_xrefs(const ast::dict_t &dict, const ast::stream_t &stream)
     const auto index = xrefstm_Index(dict, size);
 
     {
-        namespace io = boost::iostreams;
-
-        auto ptr = make_filtering_istream(dict);
-        ptr->push(io::array_source(stream.data(), stream.size()));
+        auto ptr = ypdf::stream::make_filtering_istream(dict, stream);
+        if (!ptr)
+            throw bad_xref_stream{ "unsupported xref-stream filter" };
 
         for (const auto& [start, len] : index) {
             const auto block = xrefstm_block(*ptr, start, len, a, b, c);

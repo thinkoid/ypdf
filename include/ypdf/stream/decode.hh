@@ -12,10 +12,12 @@
 
 #include <ypdf/parser/ast/obj.hh>
 #include <ypdf/parser/ast/dict.hh>
+#include <ypdf/parser/ast/stream.hh>
 
 #include <boost/iostreams/filtering_stream.hpp>
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -43,6 +45,14 @@ struct decode_env
 // stacks the same filters.
 bool push_filters(boost::iostreams::filtering_istream &s,
                   const ast::dict_t &dict, const decode_env &env = {});
+
+// Build a filtering_istream over <stream>'s bytes: stack <dict>'s /Filter chain
+// (via push_filters) and then push the stream as the byte source, so the result
+// is ready to read.  Returns nullptr if the chain names an unknown filter.  The
+// returned stream borrows <stream>'s storage, so <stream> must outlive it.
+std::unique_ptr< boost::iostreams::filtering_istream >
+make_filtering_istream(const ast::dict_t &dict, const ast::stream_t &stream,
+                       const decode_env &env = {});
 
 // Decode <raw> per <dict>'s /Filter chain.  Returns the decoded bytes, raw
 // unchanged when there is no filter, or nullopt when the chain names an unknown

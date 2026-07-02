@@ -19,6 +19,7 @@
 #include <boost/iostreams/filter/zlib.hpp>
 
 #include <iterator>
+#include <memory>
 #include <vector>
 
 namespace ypdf::stream {
@@ -193,6 +194,20 @@ bool push_filters(boost::iostreams::filtering_istream &s,
     for (auto it = pushers.rbegin(); it != pushers.rend(); ++it)
         (*it)(s);
     return true;
+}
+
+std::unique_ptr< boost::iostreams::filtering_istream >
+make_filtering_istream(const ast::dict_t &dict, const ast::stream_t &stream,
+                       const decode_env &env)
+{
+    namespace io = boost::iostreams;
+
+    auto ptr = std::make_unique< io::filtering_istream >();
+    if (!push_filters(*ptr, dict, env))
+        return nullptr;
+
+    ptr->push(io::array_source(stream.data(), stream.size()));
+    return ptr;
 }
 
 std::optional< std::string >
