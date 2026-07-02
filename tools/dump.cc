@@ -8,7 +8,7 @@
 //
 
 #include <ypdf/parser.hh>
-#include <ypdf/canonical_dump.hh>
+#include "canonical_dump.hh"
 
 #include <boost/iostreams/device/mapped_file.hpp>
 

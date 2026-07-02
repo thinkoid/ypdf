@@ -17,7 +17,7 @@
 
 #include <ypdf/parser.hh>
 #include <ypdf/resolve.hh>
-#include <ypdf/canonical_dump.hh>
+#include "canonical_dump.hh"
 #include <ypdf/stream/decode.hh>
 
 #include <boost/iostreams/device/mapped_file.hpp>
