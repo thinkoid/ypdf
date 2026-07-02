@@ -9,15 +9,13 @@
 // objects and dedup incremental updates (newest version wins).
 //
 
-#include <ypdf/parser.hh>
-#include <ypdf/resolve.hh>
+#include <ypdf/model/doc.hh>
 #include "canonical_dump.hh"
 
 #include <boost/iostreams/device/mapped_file.hpp>
 
 #include <algorithm>
 #include <cstdio>
-#include <set>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -36,26 +34,17 @@ int main(int argc, char **argv)
     try {
         io::mapped_file_source src(argv[1]);
 
-        const char *first = src.data();
-        const char *iter  = first;
-        const char *last  = first + src.size();
-
-        std::vector< ast::xref_t > catalog;
-        if (!ypdf::parse(first, iter, last, catalog))
+        auto doc = ypdf::model::load(src.data(), src.data() + src.size());
+        if (!doc)
             return 1; // no usable xref
 
-        ypdf::resolve::resolver_t r{ first, last, catalog };
-
         std::vector< std::tuple< int, int, std::string > > lines;
-        std::set< int > seen;
-        for (const auto &x : catalog) {
+        for (const auto &x : doc->xrefs) { // one entry per object, newest wins
             if (ast::is< ast::free_xref_t >(x))
                 continue;
             const int num = x.ref().num, gen = x.ref().gen;
-            if (!seen.insert(num).second)
-                continue; // dedup: first (newest) occurrence wins
 
-            ast::iobj_t o = r.fetch(x);
+            const ast::iobj_t &o = ypdf::model::fetch(*doc, x);
             if (o.body.empty())
                 continue; // unresolved (a resolved body has at least one object)
 

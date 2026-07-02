@@ -5,16 +5,13 @@
 #include "ypdf/parser/ast/xref.hh"
 namespace ast = ypdf::parser::ast;
 
-#include <ypdf/resolve.hh>
+#include <ypdf/model/doc.hh>
 #include <ypdf/stream/decode.hh>
 
 #include "io.hh"
 #include "options.hh"
 
 #include <iostream>
-
-#include <filesystem>
-namespace fs = std::filesystem;
 
 #include <boost/iostreams/concepts.hpp>
 #include <boost/iostreams/stream.hpp>
@@ -126,44 +123,6 @@ make_filtering_ostream(const options_t &opts)
 
 ////////////////////////////////////////////////////////////////////////
 
-struct ctx_t
-{
-    explicit ctx_t(const fs::path &path)
-        : source_(path), xrefs_(xrefs_from(source_))
-    { }
-
-    auto &source() {
-        return source_;
-    }
-
-    const auto &catalog() const {
-        return xrefs_;
-    }
-
-    const auto &xrefs() const {
-        return xrefs_;
-    }
-
-private:
-    static std::vector< ast::xref_t >
-    xrefs_from(io::stream< io::mapped_file_source > &source)
-    {
-        auto iter = source->data(), end = iter;
-        std::advance(end, source->size());
-
-        std::vector< ast::xref_t > xs;
-
-        if (!ypdf::parse(iter, iter, end, xs))
-            throw std::runtime_error("xrefs parsing failed");
-
-        return xs;
-    }
-
-private:
-    io::stream< io::mapped_file_source > source_;
-    std::vector< ast::xref_t > xrefs_;
-};
-
 template< typename Xs >
 inline void do_run_with(const options_t &opts, Xs &&xs)
 {
@@ -221,16 +180,20 @@ auto by_type = [](std::string arg) {
 
 static void run_with(const options_t &opts)
 {
-    ctx_t ctx(opts["input"].as< std::string >());
+    // The doc borrows the mapped bytes: src must outlive it.
+    io::mapped_file_source src(opts["input"].as< std::string >());
 
-    const char *first = ctx.source()->data();
-    ypdf::resolve::resolver_t resolver{
-        first, first + ctx.source()->size(), ctx.catalog() };
+    auto opt = ypdf::model::load(src.data(), src.data() + src.size());
+    if (!opt)
+        throw std::runtime_error("xrefs parsing failed");
+    auto &doc = *opt;
 
-    auto xs = ctx.xrefs() | views::filter(
+    auto xs = doc.xrefs | views::filter(
         [](const auto &arg) { return !ast::is< ast::free_xref_t >(arg); });
 
-    auto resolve = [&](const ast::xref_t &xref) { return resolver.fetch(xref); };
+    auto resolve = [&doc](const ast::xref_t &xref) -> const ast::iobj_t & {
+        return ypdf::model::fetch(doc, xref);
+    };
 
     if (opts.have("ref")) {
         auto xs0 = xs

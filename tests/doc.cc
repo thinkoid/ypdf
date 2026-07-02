@@ -1,9 +1,8 @@
 // -*- mode: c++ -*-
 
-#define BOOST_TEST_MODULE resolve
+#define BOOST_TEST_MODULE doc
 
-#include <ypdf/parser.hh>
-#include <ypdf/resolve.hh>
+#include <ypdf/model/doc.hh>
 namespace ast = ypdf::parser::ast;
 
 #include <boost/test/unit_test.hpp>
@@ -11,15 +10,14 @@ namespace ast = ypdf::parser::ast;
 #include <cstdio>
 #include <map>
 #include <string>
-#include <vector>
 
-BOOST_AUTO_TEST_SUITE(resolve)
+BOOST_AUTO_TEST_SUITE(doc)
 
 // Assemble a minimal single-section PDF (classic xref table + trailer) so the
-// xref-driven resolver has a catalog to walk.  Objects must be added 1..N-1.
+// xref-driven document has a table to walk.  Objects must be added 1..N-1.
 struct pdf_builder
 {
-    std::string            buf = "%PDF-1.7\n";
+    std::string buf = "%PDF-1.7\n";
     std::map< int, size_t > off;
 
     void add(int n, const std::string &body)
@@ -45,10 +43,10 @@ struct pdf_builder
     }
 };
 
-// Resolve object 1 (a stream) from a PDF whose obj-1 /Length is the indirect
-// ref "2 0 R", with obj 2 holding the integer length.  Returns the resolved
+// Fetch object 1 (a stream) from a PDF whose obj-1 /Length is the indirect
+// ref "2 0 R", with obj 2 holding the integer length.  Returns the fetched
 // stream bytes.
-static std::string resolve_stream(const std::string &data)
+static std::string fetch_stream(const std::string &data)
 {
     pdf_builder b;
     b.add(1, "<< /Length 2 0 R >>\nstream\n" + data + "\nendstream");
@@ -56,17 +54,17 @@ static std::string resolve_stream(const std::string &data)
     b.add(3, "<< /Type /Catalog >>");
     const std::string pdf = b.finish(4, 3);
 
-    const char *first = pdf.data(), *iter = first, *last = first + pdf.size();
+    auto doc = ypdf::model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_TEST(bool(doc));
 
-    std::vector< ast::xref_t > catalog;
-    BOOST_TEST(ypdf::parse(first, iter, last, catalog));
-
-    ypdf::resolve::resolver_t r{ first, last, catalog };
-
-    const ast::iobj_t o = r.fetch(ast::ref_t{ 1, 0 });
+    const ast::iobj_t &o = ypdf::model::fetch(*doc, ast::ref_t{ 1, 0 });
     BOOST_TEST(o.body.size() == 2u);
     BOOST_TEST(ast::is< ast::dict_t >(o.body[0]));
     BOOST_TEST(ast::is< ast::stream_t >(o.body[1]));
+
+    // Memoized: a second fetch hands back the same node.
+    const ast::iobj_t &o2 = ypdf::model::fetch(*doc, ast::ref_t{ 1, 0 });
+    BOOST_TEST(&o == &o2);
 
     const auto &s = ast::as< ast::stream_t >(o.body[1]);
     return std::string(s.begin(), s.end());
@@ -77,7 +75,7 @@ static std::string resolve_stream(const std::string &data)
 BOOST_AUTO_TEST_CASE(indirect_length_clean)
 {
     const std::string data = "hello world";
-    BOOST_TEST(resolve_stream(data) == data);
+    BOOST_TEST(fetch_stream(data) == data);
 }
 
 // The hazard: binary data legally contains an "endstream" sequence.  Marker
@@ -87,7 +85,7 @@ BOOST_AUTO_TEST_CASE(indirect_length_embedded_endstream)
 {
     const std::string data = "line1\nendstream-not-real\nline2";
     BOOST_TEST(data.find("endstream") != std::string::npos);
-    BOOST_TEST(resolve_stream(data) == data);
+    BOOST_TEST(fetch_stream(data) == data);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

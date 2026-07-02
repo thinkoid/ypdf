@@ -15,8 +15,7 @@
 // the oracle diff surfaces it as a missing line rather than a bogus hash.
 //
 
-#include <ypdf/parser.hh>
-#include <ypdf/resolve.hh>
+#include <ypdf/model/doc.hh>
 #include "canonical_dump.hh"
 #include <ypdf/stream/decode.hh>
 
@@ -24,7 +23,6 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -65,32 +63,28 @@ int main(int argc, char **argv)
     try {
         io::mapped_file_source src(argv[1]);
 
-        const char *first = src.data();
-        const char *iter  = first;
-        const char *last  = first + src.size();
-
-        std::vector< ast::xref_t > catalog;
-        if (!ypdf::parse(first, iter, last, catalog))
+        auto doc = ypdf::model::load(src.data(), src.data() + src.size());
+        if (!doc)
             return 1; // no usable xref
-
-        ypdf::resolve::resolver_t r{ first, last, catalog };
 
         // Follow indirect refs for filter params; fetch raw bytes of referenced
         // streams (used for /JBIG2Globals).
         ypdf::stream::decode_env env;
-        env.resolve = [&r](const ast::obj_t &o) -> ast::obj_t {
+        env.resolve = [&doc](const ast::obj_t &o) -> ast::obj_t {
             if (ast::is< ast::ref_t >(o)) {
-                ast::iobj_t io = r.fetch(ast::as< ast::ref_t >(o));
+                const ast::iobj_t &io =
+                    ypdf::model::fetch(*doc, ast::as< ast::ref_t >(o));
                 if (!io.body.empty())
                     return io.body[0];
                 return ast::obj_t(ast::null_t{});
             }
             return o;
         };
-        env.stream_bytes = [&r](const ast::obj_t &o) -> std::string {
+        env.stream_bytes = [&doc](const ast::obj_t &o) -> std::string {
             if (!ast::is< ast::ref_t >(o))
                 return {};
-            ast::iobj_t io = r.fetch(ast::as< ast::ref_t >(o));
+            const ast::iobj_t &io =
+                ypdf::model::fetch(*doc, ast::as< ast::ref_t >(o));
             if (io.body.size() == 2 && ast::is< ast::stream_t >(io.body[1])) {
                 const auto &s = ast::as< ast::stream_t >(io.body[1]);
                 return std::string(s.begin(), s.end());
@@ -99,16 +93,13 @@ int main(int argc, char **argv)
         };
 
         std::vector< std::tuple< int, int, unsigned long long, uint64_t > > lines;
-        std::set< int > seen;
 
-        for (const auto &x : catalog) {
+        for (const auto &x : doc->xrefs) { // one entry per object, newest wins
             if (ast::is< ast::free_xref_t >(x))
                 continue;
             const int num = x.ref().num, gen = x.ref().gen;
-            if (!seen.insert(num).second)
-                continue; // dedup: newest occurrence wins
 
-            ast::iobj_t o = r.fetch(x);
+            const ast::iobj_t &o = ypdf::model::fetch(*doc, x);
             if (o.body.size() != 2 || !ast::is< ast::dict_t >(o.body[0]) ||
                 !ast::is< ast::stream_t >(o.body[1]))
                 continue; // not a stream object
