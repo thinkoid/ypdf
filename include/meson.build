@@ -1,5 +1,4 @@
 install_headers(
-    'ypdf/detail/config.hh',
     'ypdf/detail/defs.hh',
     'ypdf/detail/overloaded.hh',
     'ypdf/ypdf.hh',

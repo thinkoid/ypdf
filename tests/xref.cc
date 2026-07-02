@@ -5,7 +5,6 @@
 #include <ypdf/parser.hh>
 namespace ast = ::ypdf::parser::ast;
 
-#include <ypdf/detail/overloaded.hh>
 
 #include <boost/format.hpp>
 using fmt = ::boost::format;
