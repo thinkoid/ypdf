@@ -8,8 +8,6 @@
 #include <ypdf/parser/trivia.hh>
 #include <ypdf/stream/decode.hh>
 
-#include <boost/iostreams/device/array.hpp>
-#include <boost/iostreams/filter/zlib.hpp>
 #include <boost/iostreams/filtering_stream.hpp>
 
 #include <iterator>
@@ -207,8 +205,6 @@ ast::iobj_t resolver_t::fetch_objstm(const ast::stream_xref_t &x) const
 // behaviour.
 std::string resolver_t::inflate(const ast::dict_t &dict, const ast::stream_t &raw) const
 {
-    namespace io = boost::iostreams;
-
     ypdf::stream::decode_env env;
     env.resolve = [this](const ast::obj_t &o) -> ast::obj_t {
         if (ast::is< ast::ref_t >(o)) {
@@ -230,12 +226,11 @@ std::string resolver_t::inflate(const ast::dict_t &dict, const ast::stream_t &ra
         return {};
     };
 
-    io::filtering_istream in;
-    if (!ypdf::stream::push_filters(in, dict, env))
+    auto in = ypdf::stream::make_filtering_istream(dict, raw, env);
+    if (!in)
         return std::string(raw.begin(), raw.end()); // best-effort: as-is
 
-    in.push(io::array_source(raw.data(), raw.size()));
-    return std::string(std::istreambuf_iterator< char >(in),
+    return std::string(std::istreambuf_iterator< char >(*in),
                        std::istreambuf_iterator< char >());
 }
 

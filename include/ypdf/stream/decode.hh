@@ -16,6 +16,7 @@
 
 #include <boost/iostreams/filtering_stream.hpp>
 
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -46,13 +47,23 @@ struct decode_env
 bool push_filters(boost::iostreams::filtering_istream &s,
                   const ast::dict_t &dict, const decode_env &env = {});
 
-// Build a filtering_istream over <stream>'s bytes: stack <dict>'s /Filter chain
-// (via push_filters) and then push the stream as the byte source, so the result
-// is ready to read.  Returns nullptr if the chain names an unknown filter.  The
-// returned stream borrows <stream>'s storage, so <stream> must outlive it.
+// Build a filtering_istream over the <size> bytes at <data>: stack <dict>'s
+// /Filter chain (via push_filters) and then push the bytes as the source, so the
+// result is ready to read.  Returns nullptr if the chain names an unknown
+// filter.  The returned stream borrows the bytes, which must outlive it.  This
+// is the single point where a decoding input stream is assembled -- decode(),
+// the resolver's ObjStm inflate, and the xref-stream reader all go through it.
 std::unique_ptr< boost::iostreams::filtering_istream >
+make_filtering_istream(const ast::dict_t &dict, const char *data,
+                       std::size_t size, const decode_env &env = {});
+
+// Convenience overload for a parsed stream object.
+inline std::unique_ptr< boost::iostreams::filtering_istream >
 make_filtering_istream(const ast::dict_t &dict, const ast::stream_t &stream,
-                       const decode_env &env = {});
+                       const decode_env &env = {})
+{
+    return make_filtering_istream(dict, stream.data(), stream.size(), env);
+}
 
 // Decode <raw> per <dict>'s /Filter chain.  Returns the decoded bytes, raw
 // unchanged when there is no filter, or nullopt when the chain names an unknown

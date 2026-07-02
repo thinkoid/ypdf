@@ -4,11 +4,10 @@
 // Implementation of the central filter dispatcher declared in
 // <ypdf/stream/decode.hh>.
 //
-// Filters are pushed onto a boost::iostreams::filtering_istream.  For an input
-// chain boost applies filters in reverse push order, so the decode-order stages
-// (filter[0] first on the raw bytes) are collected forward and pushed in
-// reverse; a /Predictor stage decodes after its base codec, so it is appended
-// right after the base and thus pushed just before it.
+// Data flows source -> filter[0] -> ... -> reader, and boost::iostreams
+// applies filters in reverse push order (consumer side first), so the /Filter
+// chain is pushed back to front; a /Predictor decodes after its flate/lzw
+// base codec, so it is pushed just before it.
 
 #include <ypdf/stream/decode.hh>
 
@@ -20,211 +19,281 @@
 
 #include <iterator>
 #include <memory>
+#include <optional>
+#include <ranges>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace ypdf::stream {
-
 namespace {
 
-int param_int(const ast::dict_t *d, const char *key, int def,
-              const decode_env &env)
+namespace io = boost::iostreams;
+
+// A typed view of an object that may hold something else: &value if <o> holds
+// a T, null otherwise.
+template< typename T >
+const T *
+maybe_as(const ast::obj_t &o)
+{
+    return ast::is< T >(o) ? &ast::as< T >(o) : nullptr;
+}
+
+// The first of <a>, <b> present in <d>; null when neither is.
+const ast::obj_t *
+find2(const ast::dict_t &d, const char *a, const char *b)
+{
+    if (d.has(a))
+        return &d.at(a);
+    if (d.has(b))
+        return &d.at(b);
+    return nullptr;
+}
+
+// A filter parameter: <key> in <d>, resolved through <env>, if present and a
+// T; <def> otherwise.  param< int > and param< bool > cover /DecodeParms.
+template< typename T >
+T
+param(const ast::dict_t *d, const char *key, T def, const decode_env &env)
 {
     if (d && d->has(key)) {
-        ast::obj_t v = env.resolve(d->at(key));
-        if (ast::is< int >(v))
-            return ast::as< int >(v);
+        const ast::obj_t v = env.resolve(d->at(key));
+        if (const T *p = maybe_as< T >(v))
+            return *p;
     }
     return def;
 }
 
-bool param_bool(const ast::dict_t *d, const char *key, bool def,
-                const decode_env &env)
-{
-    if (d && d->has(key)) {
-        ast::obj_t v = env.resolve(d->at(key));
-        if (ast::is< bool >(v))
-            return ast::as< bool >(v);
-    }
-    return def;
-}
-
-bool name_is(const ast::name_t &n, const char *full, const char *abbr)
+bool
+name_is(const ast::name_t &n, const char *full, const char *abbr)
 {
     return n == full || n == abbr;
 }
 
-// A staged push: holds a constructed filter and applies it to the stream.
-using pusher_t = std::function< void(boost::iostreams::filtering_istream &) >;
-
-} // namespace
-
-bool push_filters(boost::iostreams::filtering_istream &s,
-                  const ast::dict_t &dict, const decode_env &env)
+// The /Filter (or /F) chain as a list of names: empty when there is no
+// filter, nullopt when the entry is malformed (neither a name nor an array of
+// names).
+std::optional< std::vector< ast::name_t > >
+filter_names(const ast::dict_t &dict, const decode_env &env)
 {
-    namespace io = boost::iostreams;
-
-    // /Filter (or its inline-image abbreviation /F) -> a list of names.
-    ast::obj_t fobj;
-    if (dict.has("/Filter"))
-        fobj = env.resolve(dict.at("/Filter"));
-    else if (dict.has("/F"))
-        fobj = env.resolve(dict.at("/F"));
-    else
-        return true; // no filter: nothing to push
-
     std::vector< ast::name_t > names;
-    if (ast::is< ast::name_t >(fobj)) {
-        names.push_back(ast::as< ast::name_t >(fobj));
-    } else if (ast::is< ast::array_t >(fobj)) {
-        for (const auto &e : ast::as< ast::array_t >(fobj)) {
-            ast::obj_t r = env.resolve(e);
-            if (!ast::is< ast::name_t >(r))
-                return false;
-            names.push_back(ast::as< ast::name_t >(r));
-        }
-    } else {
+
+    const ast::obj_t *f = find2(dict, "/Filter", "/F");
+    if (!f)
+        return names;
+
+    const ast::obj_t v = env.resolve(*f);
+
+    if (const auto *n = maybe_as< ast::name_t >(v)) {
+        names.push_back(*n);
+        return names;
+    }
+
+    const auto *a = maybe_as< ast::array_t >(v);
+    if (!a)
+        return {};
+
+    for (const auto &x : *a) {
+        const ast::obj_t r = env.resolve(x);
+
+        const auto *n = maybe_as< ast::name_t >(r);
+        if (!n)
+            return {};
+
+        names.push_back(*n);
+    }
+
+    return names;
+}
+
+// The /DecodeParms (or /DP) entries, resolved, padded with nulls to <n> --
+// parallel to the filter chain.
+std::vector< ast::obj_t >
+filter_parms(const ast::dict_t &dict, std::size_t n, const decode_env &env)
+{
+    std::vector< ast::obj_t > parms;
+
+    if (const ast::obj_t *p = find2(dict, "/DecodeParms", "/DP")) {
+        const ast::obj_t v = env.resolve(*p);
+
+        if (const auto *a = maybe_as< ast::array_t >(v))
+            for (const auto &x : *a)
+                parms.push_back(env.resolve(x));
+        else
+            parms.push_back(v);
+    }
+
+    parms.resize(n);
+    return parms;
+}
+
+// The /Filter chain zipped with its /DecodeParms: empty when there is no
+// filter, nullopt when either entry is malformed.
+using chain_t = std::vector< std::pair< ast::name_t, ast::obj_t > >;
+
+std::optional< chain_t >
+filter_chain(const ast::dict_t &dict, const decode_env &env)
+{
+    const auto names = filter_names(dict, env);
+    if (!names)
+        return {};
+
+    auto parms = filter_parms(dict, names->size(), env);
+
+    chain_t chain;
+    chain.reserve(names->size());
+
+    for (std::size_t i = 0; i < names->size(); ++i)
+        chain.emplace_back((*names)[i], std::move(parms[i]));
+
+    return chain;
+}
+
+// A /Predictor != 1 is a PNG/TIFF post-filter over flate/lzw; it decodes
+// after its base codec, i.e. on the consumer side, so it is pushed BEFORE
+// the base.
+void
+push_predictor(io::filtering_istream &s, const ast::dict_t *pd,
+               const decode_env &env)
+{
+    const int pred = param(pd, "/Predictor", 1, env);
+    if (pred == 1)
+        return;
+
+    const int cols = param(pd, "/Columns", 1, env);
+    const int clrs = param(pd, "/Colors", 1, env);
+    const int bpc = param(pd, "/BitsPerComponent", 8, env);
+
+    if (pred == 2)
+        s.push(iostreams::tiff_predictor_input_filter_t(cols, clrs, bpc));
+    else
+        s.push(iostreams::png_predictor_input_filter_t(cols, clrs, bpc));
+}
+
+void
+push_ccittfax(io::filtering_istream &s, const ast::dict_t *pd,
+              const ast::dict_t &dict, const decode_env &env)
+{
+    cf_params_t p{};
+
+    p.k = param(pd, "/K", 0, env);
+    p.end_of_line = param(pd, "/EndOfLine", false, env);
+    p.encoded_byte_align = param(pd, "/EncodedByteAlign", false, env);
+    p.columns = param(pd, "/Columns", 1728, env);
+    p.rows = param(pd, "/Rows", 0, env);
+    p.end_of_block = param(pd, "/EndOfBlock", true, env);
+    p.black_is_1 = param(pd, "/BlackIs1", false, env);
+
+    if (p.rows < 1)
+        p.rows = param(&dict, "/Height", param(&dict, "/H", 0, env), env);
+
+    s.push(iostreams::ccittfax_input_filter_t(p));
+}
+
+void
+push_jbig2(io::filtering_istream &s, const ast::dict_t *pd,
+           const decode_env &env)
+{
+    std::vector< unsigned char > globals;
+
+    if (pd && pd->has("/JBIG2Globals")) {
+        const std::string g = env.stream_bytes(pd->at("/JBIG2Globals"));
+        globals.assign(g.begin(), g.end());
+    }
+
+    s.push(iostreams::jbig2_input_filter_t(globals));
+}
+
+// Push the single decode filter <n> (its params in <pd>).  Boost pushes
+// consumer side first, so within flate/lzw the predictor precedes its base.
+// Returns false for an unknown filter.
+bool
+push_named_filter(io::filtering_istream &s, const ast::name_t &n,
+                  const ast::dict_t *pd, const ast::dict_t &dict,
+                  const decode_env &env)
+{
+    if (name_is(n, "/ASCIIHexDecode", "/AHx")) {
+        s.push(iostreams::asciihex_input_filter_t());
+    }
+    else if (name_is(n, "/ASCII85Decode", "/A85")) {
+        s.push(iostreams::ascii85_input_filter_t());
+    }
+    else if (name_is(n, "/RunLengthDecode", "/RL")) {
+        s.push(iostreams::runlength_input_filter_t());
+    }
+    else if (name_is(n, "/FlateDecode", "/Fl")) {
+        push_predictor(s, pd, env);
+        s.push(io::zlib_decompressor());
+    }
+    else if (name_is(n, "/LZWDecode", "/LZW")) {
+        push_predictor(s, pd, env);
+        s.push(iostreams::lzw_input_filter_t());
+    }
+    else if (name_is(n, "/CCITTFaxDecode", "/CCF")) {
+        push_ccittfax(s, pd, dict, env);
+    }
+    else if (name_is(n, "/DCTDecode", "/DCT")) {
+        s.push(iostreams::dct_input_filter_t());
+    }
+    else if (n == "/JBIG2Decode") {
+        push_jbig2(s, pd, env);
+    }
+    else if (n == "/JPXDecode") {
+        s.push(iostreams::jpx_input_filter_t());
+    }
+    else {
         return false;
     }
 
-    // /DecodeParms (or /DP), parallel to /Filter; pad with nulls.
-    ast::obj_t pobj;
-    if (dict.has("/DecodeParms"))
-        pobj = env.resolve(dict.at("/DecodeParms"));
-    else if (dict.has("/DP"))
-        pobj = env.resolve(dict.at("/DP"));
+    return true;
+}
 
-    std::vector< ast::obj_t > parms;
-    if (ast::is< ast::array_t >(pobj))
-        for (const auto &e : ast::as< ast::array_t >(pobj))
-            parms.push_back(env.resolve(e));
-    else
-        parms.push_back(pobj);
-    parms.resize(names.size());
+} // namespace
 
-    // Collect decode-order push actions; a predictor follows its base codec.
-    std::vector< pusher_t > pushers;
+bool
+push_filters(boost::iostreams::filtering_istream &s, const ast::dict_t &dict,
+             const decode_env &env)
+{
+    const auto chain = filter_chain(dict, env);
+    if (!chain)
+        return false;
 
-    auto params_of = [&](size_t i) -> const ast::dict_t * {
-        return ast::is< ast::dict_t >(parms[i]) ? &ast::as< ast::dict_t >(parms[i])
-                                                : nullptr;
-    };
+    // Back to front: filter[0] must land nearest the source.  On a false
+    // return the stream may hold a partial chain; callers discard it.
+    for (const auto &[name, parms] : *chain | std::views::reverse)
+        if (!push_named_filter(s, name, maybe_as< ast::dict_t >(parms), dict,
+                               env))
+            return false;
 
-    auto add_predictor = [&](const ast::dict_t *pd) {
-        int pred = param_int(pd, "/Predictor", 1, env);
-        if (pred == 1)
-            return;
-        int cols = param_int(pd, "/Columns", 1, env);
-        int clrs = param_int(pd, "/Colors", 1, env);
-        int bpc  = param_int(pd, "/BitsPerComponent", 8, env);
-        if (pred == 2)
-            pushers.push_back([=](io::filtering_istream &s) {
-                s.push(iostreams::tiff_predictor_input_filter_t(cols, clrs, bpc));
-            });
-        else
-            pushers.push_back([=](io::filtering_istream &s) {
-                s.push(iostreams::png_predictor_input_filter_t(cols, clrs, bpc));
-            });
-    };
-
-    for (size_t i = 0; i < names.size(); ++i) {
-        const ast::name_t &n  = names[i];
-        const ast::dict_t *pd = params_of(i);
-
-        if (name_is(n, "/ASCIIHexDecode", "/AHx")) {
-            pushers.push_back([](io::filtering_istream &s) {
-                s.push(iostreams::asciihex_input_filter_t());
-            });
-        } else if (name_is(n, "/ASCII85Decode", "/A85")) {
-            pushers.push_back([](io::filtering_istream &s) {
-                s.push(iostreams::ascii85_input_filter_t());
-            });
-        } else if (name_is(n, "/RunLengthDecode", "/RL")) {
-            pushers.push_back([](io::filtering_istream &s) {
-                s.push(iostreams::runlength_input_filter_t());
-            });
-        } else if (name_is(n, "/FlateDecode", "/Fl")) {
-            pushers.push_back([](io::filtering_istream &s) {
-                s.push(io::zlib_decompressor());
-            });
-            add_predictor(pd);
-        } else if (name_is(n, "/LZWDecode", "/LZW")) {
-            pushers.push_back([](io::filtering_istream &s) {
-                s.push(iostreams::lzw_input_filter_t());
-            });
-            add_predictor(pd);
-        } else if (name_is(n, "/CCITTFaxDecode", "/CCF")) {
-            cf_params_t p{};
-            p.k                  = param_int(pd, "/K", 0, env);
-            p.end_of_line        = param_bool(pd, "/EndOfLine", false, env);
-            p.encoded_byte_align = param_bool(pd, "/EncodedByteAlign", false, env);
-            p.columns            = param_int(pd, "/Columns", 1728, env);
-            p.rows               = param_int(pd, "/Rows", 0, env);
-            p.end_of_block       = param_bool(pd, "/EndOfBlock", true, env);
-            p.black_is_1         = param_bool(pd, "/BlackIs1", false, env);
-            if (p.rows < 1) {
-                p.rows = param_int(&dict, "/Height", 0, env);
-                if (p.rows < 1)
-                    p.rows = param_int(&dict, "/H", 0, env);
-            }
-            pushers.push_back([p](io::filtering_istream &s) {
-                s.push(iostreams::ccittfax_input_filter_t(p));
-            });
-        } else if (name_is(n, "/DCTDecode", "/DCT")) {
-            pushers.push_back([](io::filtering_istream &s) {
-                s.push(iostreams::dct_input_filter_t());
-            });
-        } else if (n == "/JBIG2Decode") {
-            std::vector< unsigned char > globals;
-            if (pd && pd->has("/JBIG2Globals")) {
-                std::string g = env.stream_bytes(pd->at("/JBIG2Globals"));
-                globals.assign(g.begin(), g.end());
-            }
-            pushers.push_back([globals](io::filtering_istream &s) {
-                s.push(iostreams::jbig2_input_filter_t(globals));
-            });
-        } else if (n == "/JPXDecode") {
-            pushers.push_back([](io::filtering_istream &s) {
-                s.push(iostreams::jpx_input_filter_t());
-            });
-        } else {
-            return false; // unknown filter
-        }
-    }
-
-    for (auto it = pushers.rbegin(); it != pushers.rend(); ++it)
-        (*it)(s);
     return true;
 }
 
 std::unique_ptr< boost::iostreams::filtering_istream >
-make_filtering_istream(const ast::dict_t &dict, const ast::stream_t &stream,
-                       const decode_env &env)
+make_filtering_istream(const ast::dict_t &dict, const char *data,
+                       std::size_t size, const decode_env &env)
 {
-    namespace io = boost::iostreams;
-
     auto ptr = std::make_unique< io::filtering_istream >();
+
     if (!push_filters(*ptr, dict, env))
         return nullptr;
 
-    ptr->push(io::array_source(stream.data(), stream.size()));
+    ptr->push(io::array_source(data, size));
     return ptr;
 }
 
 std::optional< std::string >
 decode(const ast::dict_t &dict, const std::string &raw, const decode_env &env)
 {
-    namespace io = boost::iostreams;
-
-    io::filtering_istream s;
-    if (!push_filters(s, dict, env))
+    auto s = make_filtering_istream(dict, raw.data(), raw.size(), env);
+    if (!s)
         return std::nullopt;
 
     try {
-        s.push(io::array_source(raw.data(), raw.size()));
-        std::string out{ std::istreambuf_iterator< char >(s),
+        std::string out{ std::istreambuf_iterator< char >(*s),
                          std::istreambuf_iterator< char >() };
-        if (s.bad())
+        if (s->bad())
             return std::nullopt;
+
         return out;
     } catch (const std::exception &) {
         return std::nullopt;
