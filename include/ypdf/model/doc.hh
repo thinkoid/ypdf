@@ -11,13 +11,15 @@
 //   xrefs   -- the cross-reference table: one entry per object, ordered by
 //              object number, the newest version of each (incremental updates
 //              already folded)
-//   objects -- the fetch() memo: object number -> object, grown lazily on
+//   cache   -- the fetch() memo: object number -> object, grown lazily on
 //              first fetch.  An unordered_map for node stability: references
 //              fetch() hands out survive later growth.
 //
-// load() parses the cross-reference chain over the bytes into a document;
-// fetch() is the on-demand deref -- including objects packed in compressed
-// object streams (ObjStm), which the linear sweep can't reach.
+// load() parses the cross-reference chain over the bytes into a document; a
+// document whose chain is broken or missing is recovered by scanning it for
+// indirect objects and synthesizing the table from what was found.  fetch()
+// is the on-demand deref -- including objects packed in compressed object
+// streams (ObjStm), which the scan can't reach.
 
 #include <ypdf/parser.hh>
 
@@ -34,14 +36,15 @@ struct doc_t
 {
     std::ranges::subrange< const char * > source;
     std::vector< ast::xref_t > xrefs;
-    std::unordered_map< int, ast::iobj_t > objects;
+    std::unordered_map< int, ast::iobj_t > cache;
 };
 
-// Parse the cross-reference chain over [first, last) into a document; nullopt
-// when no usable xref was found.
+// Parse the cross-reference chain over [first, last) into a document, falling
+// back to a linear scan for indirect objects when the chain is unusable;
+// nullopt when neither yields a table.
 std::optional< doc_t > load(const char *first, const char *last);
 
-// Fetch the object behind a ref or an xref entry, memoized in doc.objects.
+// Fetch the object behind a ref or an xref entry, memoized in doc.cache.
 // The returned reference points into the memo (stable across later fetches);
 // a failed fetch is an empty-bodied object, memoized too.
 const ast::iobj_t &fetch(doc_t &, const ast::ref_t &);

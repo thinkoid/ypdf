@@ -268,28 +268,62 @@ fetch_uncached(doc_t &doc, const ast::xref_t &x)
     return {}; // free entry
 }
 
+// Fold a table into canonical form: one entry per object number, ordered by
+// it.  Entries must arrive newest-first within a number -- the stable sort
+// keeps that one in front and unique() keeps only it: the table becomes the
+// document's current state.
+void
+canonicalize(std::vector< ast::xref_t > &xrefs)
+{
+    const auto num_of = [](const ast::xref_t &x) { return x.ref().num; };
+
+    std::ranges::stable_sort(xrefs, {}, num_of);
+
+    const auto xs = std::ranges::unique(xrefs, {}, num_of);
+    xrefs.erase(xs.begin(), xs.end());
+}
+
 } // namespace
 
 std::optional< doc_t >
 load(const char *first, const char *last)
 {
-    const char *iter = first;
+    // The cross-reference chain; sections arrive startxref-first, i.e. newest
+    // first.
+    {
+        const char *iter = first;
 
-    std::vector< ast::xref_t > xrefs;
-    if (!ypdf::parse(first, iter, last, xrefs))
-        return std::nullopt;
+        std::vector< ast::xref_t > xrefs;
+        if (ypdf::parse(first, iter, last, xrefs)) {
+            canonicalize(xrefs);
+            return doc_t{ { first, last }, std::move(xrefs) };
+        }
+    }
 
-    // Sections arrive startxref-first, i.e. newest first.  Order by object
-    // number -- stably, so the newest version of each number stays in front --
-    // and keep only that one: the table is the document's current state.
-    const auto num_of = [](const ast::xref_t &x) { return x.ref().num; };
+    // Backup for a broken or missing chain: scan the document for indirect
+    // objects and synthesize the table from where they were found.  The scan
+    // runs front to back, so the newest version of an object is the LAST seen
+    // -- reverse before folding so newest-first still holds.  The parsed
+    // bodies are dropped: fetch() re-parses from the recorded offsets, which
+    // restores the indirect-/Length re-framing the scan alone cannot do.
+    {
+        const char *iter = first;
 
-    std::ranges::stable_sort(xrefs, {}, num_of);
+        std::vector< ast::iobj_t > objs;
+        if (!ypdf::parse(first, iter, last, objs) || objs.empty())
+            return std::nullopt;
 
-    const auto dup = std::ranges::unique(xrefs, {}, num_of);
-    xrefs.erase(dup.begin(), dup.end());
+        std::vector< ast::xref_t > xrefs;
+        xrefs.reserve(objs.size());
 
-    return doc_t{ { first, last }, std::move(xrefs) };
+        for (const auto &o : objs)
+            xrefs.push_back(o.xref);
+
+        std::ranges::reverse(xrefs);
+        canonicalize(xrefs);
+
+        return doc_t{ { first, last }, std::move(xrefs) };
+    }
 }
 
 const ast::iobj_t &
@@ -297,14 +331,14 @@ fetch(doc_t &doc, const ast::xref_t &x)
 {
     const int num = x.ref().num;
 
-    if (const auto it = doc.objects.find(num); it != doc.objects.end())
+    if (const auto it = doc.cache.find(num); it != doc.cache.end())
         return it->second;
 
     // Memoize a placeholder first: a reference cycle (this object reached
     // again while it is being resolved) then lands on the empty body instead
     // of recursing forever.  The node reference is stable across the fetches
     // fetch_uncached performs.
-    auto &slot = doc.objects.emplace(num, ast::iobj_t{}).first->second;
+    auto &slot = doc.cache.emplace(num, ast::iobj_t{}).first->second;
     slot = fetch_uncached(doc, x);
 
     return slot;
@@ -313,14 +347,14 @@ fetch(doc_t &doc, const ast::xref_t &x)
 const ast::iobj_t &
 fetch(doc_t &doc, const ast::ref_t &ref)
 {
-    if (const auto it = doc.objects.find(ref.num); it != doc.objects.end())
+    if (const auto it = doc.cache.find(ref.num); it != doc.cache.end())
         return it->second;
 
     if (const auto *x = find(doc, ref.num))
         return fetch(doc, *x);
 
     // No xref entry: memoize the failure.
-    return doc.objects.emplace(ref.num, ast::iobj_t{}).first->second;
+    return doc.cache.emplace(ref.num, ast::iobj_t{}).first->second;
 }
 
 } // namespace ypdf::model
