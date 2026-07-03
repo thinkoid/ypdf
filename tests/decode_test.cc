@@ -15,6 +15,7 @@ namespace utf = boost::unit_test;
 namespace io = boost::iostreams;
 
 #include <ypdf/stream/decode.hh>
+#include <ypdf/parser/ast/xref.hh>
 
 namespace ast = ypdf::parser::ast;
 
@@ -93,6 +94,36 @@ BOOST_AUTO_TEST_CASE(flate)
     auto out = ypdf::stream::decode(with_filter("/FlateDecode"), zlib(payload));
     BOOST_TEST(out.has_value());
     BOOST_TEST(*out == payload);
+}
+
+// An indirect /DecodeParms value resolves through the caller's hook: the
+// flate_tiff_predictor stream again, but /Columns supplied as "7 0 R".
+BOOST_AUTO_TEST_CASE(indirect_parm_value)
+{
+    ast::sequence_t body;
+    body.emplace_back(ast::obj_t(4));
+
+    const ast::iobj_t four{ ast::xref_t(ast::basic_xref_t{ { 7, 0 }, 0 }),
+                            std::move(body) };
+
+    ast::dict_t parms;
+    parms.emplace_back("/Predictor", ast::obj_t(2));
+    parms.emplace_back("/Columns", ast::obj_t(ast::ref_t{ 7, 0 }));
+    parms.emplace_back("/Colors", ast::obj_t(1));
+    parms.emplace_back("/BitsPerComponent", ast::obj_t(8));
+
+    ast::dict_t d;
+    d.emplace_back("/Filter", name("/FlateDecode"));
+    d.emplace_back("/DecodeParms", ast::obj_t(parms));
+
+    const std::string encoded = std::string("\x0a\x0a\x0a\xfb", 4);
+    const std::string expected = std::string("\x0a\x14\x1e\x19", 4);
+
+    auto out = ypdf::stream::decode(d, zlib(encoded), [&](const ast::ref_t &r) {
+        return r.num == 7 ? &four : nullptr;
+    });
+    BOOST_TEST(out.has_value());
+    BOOST_TEST(*out == expected);
 }
 
 // FlateDecode + TIFF Predictor 2: the predictor stage must decode after flate.

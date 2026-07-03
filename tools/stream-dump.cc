@@ -37,18 +37,10 @@ bool name_is_lossy(const ast::name_t &n)
     return n == "/DCTDecode" || n == "/DCT" || n == "/JPXDecode" || n == "/JPX";
 }
 
-bool filter_is_lossy(const ast::obj_t &f, const ypdf::stream::decode_env &env)
+bool chain_is_lossy(const ypdf::stream::chain_t &chain)
 {
-    ast::obj_t r = env.resolve(f);
-    if (ast::is< ast::name_t >(r))
-        return name_is_lossy(ast::as< ast::name_t >(r));
-    if (ast::is< ast::array_t >(r))
-        for (const auto &e : ast::as< ast::array_t >(r)) {
-            ast::obj_t re = env.resolve(e);
-            if (ast::is< ast::name_t >(re) && name_is_lossy(ast::as< ast::name_t >(re)))
-                return true;
-        }
-    return false;
+    return std::any_of(chain.begin(), chain.end(),
+                       [](const auto &link) { return name_is_lossy(link.name); });
 }
 
 } // namespace
@@ -67,29 +59,9 @@ int main(int argc, char **argv)
         if (!doc)
             return 1; // no usable xref
 
-        // Follow indirect refs for filter params; fetch raw bytes of referenced
-        // streams (used for /JBIG2Globals).
-        ypdf::stream::decode_env env;
-        env.resolve = [&doc](const ast::obj_t &o) -> ast::obj_t {
-            if (ast::is< ast::ref_t >(o)) {
-                const ast::iobj_t &io =
-                    ypdf::model::fetch(*doc, ast::as< ast::ref_t >(o));
-                if (!io.body.empty())
-                    return io.body[0];
-                return ast::obj_t(ast::null_t{});
-            }
-            return o;
-        };
-        env.stream_bytes = [&doc](const ast::obj_t &o) -> std::string {
-            if (!ast::is< ast::ref_t >(o))
-                return {};
-            const ast::iobj_t &io =
-                ypdf::model::fetch(*doc, ast::as< ast::ref_t >(o));
-            if (io.body.size() == 2 && ast::is< ast::stream_t >(io.body[1])) {
-                const auto &s = ast::as< ast::stream_t >(io.body[1]);
-                return std::string(s.begin(), s.end());
-            }
-            return {};
+        // Follow indirect refs in the chains (filter params, /JBIG2Globals).
+        const auto resolve = [&doc](const ast::ref_t &r) {
+            return &ypdf::model::fetch(*doc, r);
         };
 
         std::vector< std::tuple< int, int, unsigned long long, uint64_t > > lines;
@@ -107,14 +79,13 @@ int main(int argc, char **argv)
             const auto &dict = ast::as< ast::dict_t >(o.body[0]);
             const auto &st   = ast::as< ast::stream_t >(o.body[1]);
 
-            // Skip lossy codecs, matching pdfstreamdump.
-            if (dict.has("/Filter") && filter_is_lossy(dict.at("/Filter"), env))
-                continue;
-            if (dict.has("/F") && filter_is_lossy(dict.at("/F"), env))
+            // Skip malformed chains and lossy codecs, matching pdfstreamdump.
+            const auto chain = ypdf::stream::filter_chain(dict, resolve);
+            if (!chain || chain_is_lossy(*chain))
                 continue;
 
             std::string raw(st.begin(), st.end());
-            auto decoded = ypdf::stream::decode(dict, raw, env);
+            auto decoded = ypdf::stream::decode(dict, raw, resolve);
             if (!decoded)
                 continue; // unknown filter or decode failure
 

@@ -101,9 +101,11 @@ make_filtering_istream(const options_t &opts, const ast::dict_t &dict)
 
     // Build the stream's filter chain through the shared dispatcher so the
     // example honours exactly the filters (and /DecodeParms) the library does.
-    if (opts.have("deflate") && dict.has("/Filter"))
-        if (!ypdf::stream::push_filters(*ptr, dict))
+    if (opts.have("deflate") && dict.has("/Filter")) {
+        const auto chain = ypdf::stream::filter_chain(dict);
+        if (!chain || !ypdf::stream::push_filters(*ptr, *chain))
             throw std::runtime_error("unsupported filter");
+    }
 
     return ptr;
 }

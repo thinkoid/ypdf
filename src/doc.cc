@@ -157,30 +157,9 @@ fetch_basic(doc_t &doc, const ast::basic_xref_t &x)
 std::string
 inflate(doc_t &doc, const ast::dict_t &dict, const ast::stream_t &raw)
 {
-    ypdf::stream::decode_env env;
+    const auto resolve = [&doc](const ast::ref_t &r) { return &fetch(doc, r); };
 
-    env.resolve = [&doc](const ast::obj_t &o) -> ast::obj_t {
-        if (ast::is< ast::ref_t >(o)) {
-            const ast::iobj_t &io = fetch(doc, ast::as< ast::ref_t >(o));
-            if (!io.body.empty())
-                return io.body[0];
-            return ast::obj_t(ast::null_t{});
-        }
-        return o;
-    };
-
-    env.stream_bytes = [&doc](const ast::obj_t &o) -> std::string {
-        if (!ast::is< ast::ref_t >(o))
-            return {};
-        const ast::iobj_t &io = fetch(doc, ast::as< ast::ref_t >(o));
-        if (io.body.size() == 2 && ast::is< ast::stream_t >(io.body[1])) {
-            const auto &s = ast::as< ast::stream_t >(io.body[1]);
-            return std::string(s.begin(), s.end());
-        }
-        return {};
-    };
-
-    auto in = ypdf::stream::make_filtering_istream(dict, raw, env);
+    auto in = ypdf::stream::make_filtering_istream(dict, raw, resolve);
     if (!in)
         return std::string(raw.begin(), raw.end()); // best-effort: as-is
 
