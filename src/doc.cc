@@ -251,10 +251,9 @@ fetch_objstm(doc_t &doc, const ast::stream_xref_t &x)
     ast::sequence_t body_;
     body_.emplace_back(std::move(val));
 
-    return ast::iobj_t{ ast::xref_t(ast::basic_xref_t{ { table[x.pos].first,
-                                                         0 },
-                                                       0 }),
-                        std::move(body_) };
+    return ast::iobj_t {
+        ast::xref_t(ast::basic_xref_t{ { table[x.pos].first, 0 }, 0 }),
+        std::move(body_) };
 }
 
 // Fetch the object behind an xref entry, uncached.
@@ -263,8 +262,10 @@ fetch_uncached(doc_t &doc, const ast::xref_t &x)
 {
     if (ast::is< ast::basic_xref_t >(x))
         return fetch_basic(doc, ast::as< ast::basic_xref_t >(x));
+
     if (ast::is< ast::stream_xref_t >(x))
         return fetch_objstm(doc, ast::as< ast::stream_xref_t >(x));
+
     return {}; // free entry
 }
 
@@ -275,7 +276,9 @@ fetch_uncached(doc_t &doc, const ast::xref_t &x)
 void
 canonicalize(std::vector< ast::xref_t > &xrefs)
 {
-    const auto num_of = [](const ast::xref_t &x) { return x.ref().num; };
+    const auto num_of = [](const ast::xref_t &x) {
+        return x.ref().num;
+    };
 
     std::ranges::stable_sort(xrefs, {}, num_of);
 
@@ -283,47 +286,77 @@ canonicalize(std::vector< ast::xref_t > &xrefs)
     xrefs.erase(xs.begin(), xs.end());
 }
 
+// Load by way of the cross-reference chain; sections arrive startxref-first,
+// i.e. newest first.
+std::optional< doc_t >
+load_xrefs(const char *first, const char *last)
+{
+    const char *iter = first;
+
+    std::vector< ast::xref_t > xrefs;
+    if (!ypdf::parse(first, iter, last, xrefs))
+        return {};
+
+    canonicalize(xrefs);
+
+    return doc_t{ { first, last }, std::move(xrefs) };
+}
+
+// Scan the document for indirect objects, returning their xref entries in
+// scan order (front to back, so the newest version of an object is the LAST
+// seen).  The parsed bodies are dropped: fetch() re-parses from the recorded
+// offsets, which restores the indirect-/Length re-framing the scan alone
+// cannot do.
+std::optional< std::vector< ast::xref_t > >
+scan(const char *first, const char *last)
+{
+    const char *iter = first;
+
+    std::vector< ast::iobj_t > objs;
+    if (!ypdf::parse(first, iter, last, objs) || objs.empty())
+        return {};
+
+    std::vector< ast::xref_t > xrefs;
+    xrefs.reserve(objs.size());
+
+    for (const auto &o : objs)
+        xrefs.push_back(o.xref);
+
+    return xrefs;
+}
+
+// Reconstruct the canonical table from scanned entries: reverse so that
+// newest-first holds within each object number, then fold.
+std::vector< ast::xref_t >
+repair(std::vector< ast::xref_t > xrefs)
+{
+    std::ranges::reverse(xrefs);
+    canonicalize(xrefs);
+
+    return xrefs;
+}
+
+// Backup load for a broken or missing chain: synthesize the table from where
+// the objects were found.
+std::optional< doc_t >
+load_scan(const char *first, const char *last)
+{
+    auto xrefs = scan(first, last);
+    if (!xrefs)
+        return {};
+
+    return doc_t{ { first, last }, repair(std::move(*xrefs)) };
+}
+
 } // namespace
 
 std::optional< doc_t >
 load(const char *first, const char *last)
 {
-    // The cross-reference chain; sections arrive startxref-first, i.e. newest
-    // first.
-    {
-        const char *iter = first;
+    if (auto doc = load_xrefs(first, last))
+        return doc;
 
-        std::vector< ast::xref_t > xrefs;
-        if (ypdf::parse(first, iter, last, xrefs)) {
-            canonicalize(xrefs);
-            return doc_t{ { first, last }, std::move(xrefs) };
-        }
-    }
-
-    // Backup for a broken or missing chain: scan the document for indirect
-    // objects and synthesize the table from where they were found.  The scan
-    // runs front to back, so the newest version of an object is the LAST seen
-    // -- reverse before folding so newest-first still holds.  The parsed
-    // bodies are dropped: fetch() re-parses from the recorded offsets, which
-    // restores the indirect-/Length re-framing the scan alone cannot do.
-    {
-        const char *iter = first;
-
-        std::vector< ast::iobj_t > objs;
-        if (!ypdf::parse(first, iter, last, objs) || objs.empty())
-            return std::nullopt;
-
-        std::vector< ast::xref_t > xrefs;
-        xrefs.reserve(objs.size());
-
-        for (const auto &o : objs)
-            xrefs.push_back(o.xref);
-
-        std::ranges::reverse(xrefs);
-        canonicalize(xrefs);
-
-        return doc_t{ { first, last }, std::move(xrefs) };
-    }
+    return load_scan(first, last);
 }
 
 const ast::iobj_t &
