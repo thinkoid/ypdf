@@ -97,24 +97,24 @@ private:
 }
 
 static auto
-make_filtering_istream(const options_t &opts, ypdf::model::doc_t &doc,
-                       const ast::dict_t &dict, const ast::stream_t &stream)
+make_identity_istream(const ast::stream_t &stream)
 {
-    // Decoding is the library dispatcher's job -- filters, /DecodeParms,
-    // indirect references and all; the example only picks raw vs. decoded.
-    if (opts.have("deflate")) {
-        auto ptr = ypdf::stream::make_filtering_istream(
-            dict, stream.data(), stream.size(),
-            [&doc](const ast::ref_t &r) { return &ypdf::model::fetch(doc, r); });
-
-        if (!ptr)
-            throw std::runtime_error("unsupported filter");
-
-        return ptr;
-    }
-
     auto ptr = std::make_unique< io::filtering_istream >();
     ptr->push(io::array_source(stream.data(), stream.size()));
+
+    return ptr;
+}
+
+static auto
+make_decoding_istream(ypdf::model::doc_t &doc, const ast::dict_t &dict,
+                      const ast::stream_t &stream)
+{
+    auto ptr = ypdf::stream::make_filtering_istream(
+        dict, stream.data(), stream.size(),
+        [&doc](const ast::ref_t &r) { return &ypdf::model::fetch(doc, r); });
+
+    if (!ptr)
+        throw std::runtime_error("unsupported filter");
 
     return ptr;
 }
@@ -148,7 +148,10 @@ print(const options_t &opts, ypdf::model::doc_t &doc,
 
     if (1 < body.size()) {
         const auto &stream = as< ast::stream_t >(body[1]);
-        auto in = make_filtering_istream(opts, doc, dict, stream);
+
+        auto in = opts.have("deflate")
+            ? make_decoding_istream(doc, dict, stream)
+            : make_identity_istream(stream);
 
         for (int c; EOF != (c = in->get()); ) {
             ASSERT(0 <= c && c <= 256);
