@@ -13,12 +13,12 @@ const obj_t &obj_t::operator[](size_t n) const
 
 const obj_t &obj_t::at(const char *s) const
 {
-    return as< dict_t >(*this).at(s);
+    return ast::at(as< dict_t >(*this), s);
 }
 
 const obj_t &obj_t::at(const name_t &k) const
 {
-    return as< dict_t >(*this).at(k);
+    return ast::at(as< dict_t >(*this), k);
 }
 
 } // namespace ypdf::parser::ast

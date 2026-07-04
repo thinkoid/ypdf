@@ -49,10 +49,10 @@ maybe_as(const ast::obj_t &o)
 const ast::obj_t *
 find2(const ast::dict_t &d, const char *a, const char *b)
 {
-    if (d.has(a))
-        return &d.at(a);
-    if (d.has(b))
-        return &d.at(b);
+    if (ast::has(d, a))
+        return &ast::at(d, a);
+    if (ast::has(d, b))
+        return &ast::at(d, b);
     return nullptr;
 }
 
@@ -78,8 +78,8 @@ template< typename T >
 T
 param(const ast::dict_t &d, const char *key, T def)
 {
-    if (d.has(key))
-        if (const T *p = maybe_as< T >(d.at(key)))
+    if (ast::has(d, key))
+        if (const T *p = maybe_as< T >(ast::at(d, key)))
             return *p;
 
     return def;
@@ -167,10 +167,10 @@ resolve_values(const ast::dict_t &d, const resolve_fn &resolve)
 std::string
 jbig2_globals(const ast::dict_t &pd, const resolve_fn &resolve)
 {
-    if (!pd.has("/JBIG2Globals") || !resolve)
+    if (!ast::has(pd, "/JBIG2Globals") || !resolve)
         return {};
 
-    const auto *r = maybe_as< ast::ref_t >(pd.at("/JBIG2Globals"));
+    const auto *r = maybe_as< ast::ref_t >(ast::at(pd, "/JBIG2Globals"));
     if (!r)
         return {};
 
@@ -191,8 +191,8 @@ int
 ccitt_height(const ast::dict_t &dict, const resolve_fn &resolve)
 {
     for (const char *key : { "/Height", "/H" })
-        if (dict.has(key)) {
-            const ast::obj_t v = resolve_value(dict.at(key), resolve);
+        if (ast::has(dict, key)) {
+            const ast::obj_t v = resolve_value(ast::at(dict, key), resolve);
             if (const int *p = maybe_as< int >(v))
                 return *p;
         }
@@ -316,7 +316,7 @@ make_filter_chain(const ast::dict_t &dict, const resolve_fn &resolve)
         // needs no access to the image dict.
         if (name_is(link.name, "/CCITTFaxDecode", "/CCF") &&
             param(link.parms, "/Rows", 0) < 1)
-            link.parms["/Rows"] = ast::obj_t(ccitt_height(dict, resolve));
+            ast::value(link.parms, "/Rows") = ast::obj_t(ccitt_height(dict, resolve));
 
         chain.push_back(std::move(link));
     }

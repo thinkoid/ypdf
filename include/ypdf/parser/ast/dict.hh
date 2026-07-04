@@ -6,7 +6,6 @@
 
 #include <ypdf/detail/defs.hh>
 
-#include <string>
 #include <tuple>
 #include <vector>
 
@@ -15,51 +14,24 @@
 
 namespace ypdf::parser::ast {
 
-struct dict_t : std::vector< std::tuple< name_t, obj_t > >
-{
-    using base_type = std::vector< std::tuple< name_t, obj_t > >;
+using dict_t = std::vector< std::tuple< name_t, obj_t > >;
 
-    using base_type::base_type;
-    using base_type::operator=;
+dict_t::iterator       find(dict_t &, const char *);
+dict_t::const_iterator find(const dict_t &, const char *);
 
-    using base_type::operator[];
+bool has(const dict_t &, const char *);
+bool has(const dict_t &, const name_t &);
 
-    iterator       find(const char *);
-    const_iterator find(const char *) const;
+obj_t &      at(dict_t &, const char *);
+const obj_t &at(const dict_t &, const char *);
 
-    iterator find(const name_t &k) { return find(k.c_str()); }
+obj_t &      at(dict_t &, const name_t &);
+const obj_t &at(const dict_t &, const name_t &);
 
-    const_iterator find(const name_t &k) const { return find(k.c_str()); }
-
-    bool has(const char *) const;
-    bool has(const name_t &) const;
-
-    obj_t &operator[](const char *);
-
-    obj_t &operator[](name_t &&);
-    obj_t &operator[](const name_t &);
-
-    obj_t &at(const char *);
-    const obj_t &at(const char *) const;
-
-    obj_t &      at(const name_t &);
-    const obj_t &at(const name_t &) const;
-
-    template< typename... Ts > void emplace_back(Ts &&...);
-
-    template< typename... Ts > void emplace_back(const std::string &k, Ts &&...v)
-    {
-        emplace_back(name_t(k), v...);
-    }
-
-    template< typename... Ts > void emplace_back(std::string &&k, Ts &&...v)
-    {
-        emplace_back(name_t(std::move(k)), v...);
-    }
-};
+// Insert-or-reference, the old operator[]: value(d, k) = ...
+obj_t &value(dict_t &, const char *);
+obj_t &value(dict_t &, const name_t &);
 
 } // namespace ypdf::parser::ast
-
-#include <ypdf/parser/ast/dict.cc>
 
 #endif // YPDF_PARSER_AST_DICT_HH

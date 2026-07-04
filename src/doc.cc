@@ -44,7 +44,7 @@ has_indirect_length(const ast::iobj_t &o)
         return false;
 
     const auto &d = ast::as< ast::dict_t >(o.body[0]);
-    return d.has("/Length") && ast::is< ast::ref_t >(d.at("/Length"));
+    return ast::has(d, "/Length") && ast::is< ast::ref_t >(ast::at(d, "/Length"));
 }
 
 // Resolve an indirect /Length to a byte count.  The length object is a plain
@@ -95,11 +95,11 @@ frame_indirect(doc_t &doc, const ast::basic_xref_t &x)
         return {};
 
     const auto &dict = ast::as< ast::dict_t >(d);
-    if (!dict.has("/Length") || !ast::is< ast::ref_t >(dict.at("/Length")))
+    if (!ast::has(dict, "/Length") || !ast::is< ast::ref_t >(ast::at(dict, "/Length")))
         return {};
 
     const auto len =
-        resolve_length(doc, ast::as< ast::ref_t >(dict.at("/Length")));
+        resolve_length(doc, ast::as< ast::ref_t >(ast::at(dict, "/Length")));
     if (!len)
         return {};
 
@@ -187,12 +187,12 @@ fetch_objstm(doc_t &doc, const ast::stream_xref_t &x)
     const auto &dict = ast::as< ast::dict_t >(body[0]);
     const auto &raw = ast::as< ast::stream_t >(body[1]);
 
-    if (!dict.has("/N") || !dict.has("/First") ||
-        !ast::is< int >(dict.at("/N")) || !ast::is< int >(dict.at("/First")))
+    if (!ast::has(dict, "/N") || !ast::has(dict, "/First") ||
+        !ast::is< int >(ast::at(dict, "/N")) || !ast::is< int >(ast::at(dict, "/First")))
         return {};
 
-    const int N = ast::as< int >(dict.at("/N"));
-    const int first_off = ast::as< int >(dict.at("/First"));
+    const int N = ast::as< int >(ast::at(dict, "/N"));
+    const int first_off = ast::as< int >(ast::at(dict, "/First"));
 
     const std::string decoded = inflate(doc, dict, raw);
 

@@ -7,7 +7,6 @@ install_headers(
     'ypdf/parser.hh',
     'ypdf/parser/ast.hh',
     'ypdf/parser/ast/array.hh',
-    'ypdf/parser/ast/dict.cc',
     'ypdf/parser/ast/dict.hh',
     'ypdf/parser/ast/iobj.hh',
     'ypdf/parser/ast/name.hh',

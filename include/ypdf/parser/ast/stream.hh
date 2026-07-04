@@ -10,18 +10,7 @@
 
 namespace ypdf::parser::ast {
 
-struct stream_t : std::vector< char >
-{
-    using base_type = std::vector< char >;
-
-    using base_type::base_type;
-    using base_type::operator=;
-
-    using base_type::operator[];
-
-    using base_type::begin;
-    using base_type::end;
-};
+using stream_t = std::vector< char >;
 
 } // namespace ypdf::parser::ast
 

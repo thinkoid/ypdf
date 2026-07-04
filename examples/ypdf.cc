@@ -200,8 +200,8 @@ static auto by_type(const options_t &opts)
             return true;
 
         const ast::dict_t *p = dict_of(iobj);
-        return p && p->has("/Type") &&
-               ast::as< ast::name_t >(p->at("/Type")) == *type;
+        return p && ast::has(*p, "/Type") &&
+               ast::as< ast::name_t >(ast::at(*p, "/Type")) == *type;
     };
 }
 
