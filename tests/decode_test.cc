@@ -73,7 +73,7 @@ BOOST_AUTO_TEST_CASE(unknown_filter)
 
 // Multi-filter chain: /Filter [/ASCIIHexDecode /RunLengthDecode] decodes the hex
 // first, then run-length -- exercising the reverse push order.
-BOOST_AUTO_TEST_CASE(filter_chain_order)
+BOOST_AUTO_TEST_CASE(make_filter_chain_order)
 {
     ast::dict_t d;
     ast::array_t fs;

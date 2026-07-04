@@ -37,8 +37,8 @@ using chain_t = std::vector< link_t >;
 // each filter name zipped with its resolved parameters.  Empty chain when
 // there is no filter; nullopt when an entry is malformed.  This is the only
 // function that resolves -- the rest of the layer consumes the chain as-is.
-std::optional< chain_t > filter_chain(const ast::dict_t &dict,
-                                      const resolve_fn &resolve = {});
+std::optional< chain_t >
+make_filter_chain(const ast::dict_t &dict, const resolve_fn &resolve = {});
 
 // Push <chain> onto the input filter stream <s>, in decode order; the caller
 // pushes the byte source afterwards and then reads.  Returns false if the

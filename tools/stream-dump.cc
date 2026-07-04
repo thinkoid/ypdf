@@ -83,7 +83,7 @@ int main(int argc, char **argv)
             const auto &st   = ast::as< ast::stream_t >(o.body[1]);
 
             // Skip malformed chains and lossy codecs, matching pdfstreamdump.
-            const auto chain = ypdf::stream::filter_chain(dict, resolve);
+            const auto chain = ypdf::stream::make_filter_chain(dict, resolve);
             if (!chain || chain_is_lossy(*chain))
                 continue;
 

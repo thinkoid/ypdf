@@ -10,7 +10,7 @@
 // chain is pushed back to front; a /Predictor decodes after its flate/lzw
 // base codec, so it is pushed just before it.
 //
-// Resolution happens in one place: filter_chain() collapses every indirect
+// Resolution happens in one place: make_filter_chain() collapses every indirect
 // reference the chain needs -- /Filter, /DecodeParms, the values inside each
 // parms dict, the /JBIG2Globals bytes, the CCITTFax /Height fallback -- so
 // the pushers below it read only concrete values.
@@ -73,7 +73,7 @@ resolve_value(const ast::obj_t &o, const resolve_fn &resolve)
 }
 
 // A filter parameter: <key> in <d>, if present and a T; <def> otherwise.
-// The dict comes out of filter_chain(), so the values are already concrete.
+// The dict comes out of make_filter_chain(), so the values are already concrete.
 template< typename T >
 T
 param(const ast::dict_t &d, const char *key, T def)
@@ -291,7 +291,7 @@ push_named_filter(io::filtering_istream &s, const link_t &link)
 } // namespace
 
 std::optional< chain_t >
-filter_chain(const ast::dict_t &dict, const resolve_fn &resolve)
+make_filter_chain(const ast::dict_t &dict, const resolve_fn &resolve)
 {
     const auto names = filter_names(dict, resolve);
     if (!names)
@@ -340,7 +340,7 @@ std::unique_ptr< boost::iostreams::filtering_istream >
 make_filtering_istream(const ast::dict_t &dict, const char *data,
                        std::size_t size, const resolve_fn &resolve)
 {
-    const auto chain = filter_chain(dict, resolve);
+    const auto chain = make_filter_chain(dict, resolve);
     if (!chain)
         return nullptr;
 

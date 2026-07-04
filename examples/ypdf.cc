@@ -64,7 +64,7 @@ options_t::options_t(int argc, char **argv)
 
 ////////////////////////////////////////////////////////////////////////
 
-namespace example {
+namespace {
 
 struct asciihex_output_filter_t : public boost::iostreams::output_filter
 {
@@ -94,7 +94,7 @@ private:
     bool eof_ = false;
 };
 
-} // namespace example
+}
 
 static auto
 make_filtering_istream(const options_t &opts, ypdf::model::doc_t &doc,
@@ -125,7 +125,7 @@ make_filtering_ostream(const options_t &opts)
     auto ptr = std::make_unique< io::filtering_ostream >();
 
     if (opts.have("hex"))
-        ptr->push(example::asciihex_output_filter_t());
+        ptr->push(asciihex_output_filter_t());
 
     ptr->push(boost::ref(std::cout));
 
