@@ -18,6 +18,9 @@
 #include <ypdf/model/doc.hh>
 #include "canonical_dump.hh"
 #include <ypdf/stream/decode.hh>
+// Library-internal chain representation, used to skip lossy codecs before
+// decoding; fine here because the tool ships with the library.
+#include "../src/filter_chain.hh"
 
 #include <boost/iostreams/device/mapped_file.hpp>
 

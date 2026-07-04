@@ -2,7 +2,8 @@
 // Copyright 2026 Thinkoid, LLC
 
 // Implementation of the central filter dispatcher declared in
-// <ypdf/stream/decode.hh>.
+// <ypdf/stream/decode.hh>; the chain representation it builds is internal,
+// declared in filter_chain.hh.
 //
 // Data flows source -> filter[0] -> ... -> reader, and boost::iostreams
 // applies filters in reverse push order (consumer side first), so the /Filter
@@ -15,6 +16,7 @@
 // the pushers below it read only concrete values.
 
 #include <ypdf/stream/decode.hh>
+#include "filter_chain.hh"
 
 #include <ypdf/stream.hh>
 
