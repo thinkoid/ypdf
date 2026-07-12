@@ -143,6 +143,12 @@ print(const options_t &opts, ypdf::model::doc_t &doc,
     const auto &body = x.body;
     ASSERT(body.size());
 
+    if (!ast::is< ast::dict_t >(body[0])) {
+        // A plain value body (array, number, ...) -- no stream can follow.
+        std::cout << body[0] << std::endl << std::endl;
+        return;
+    }
+
     const auto &dict = as< ast::dict_t >(body[0]);
     std::cout << dict << std::endl;
 
