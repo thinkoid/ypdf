@@ -8,10 +8,10 @@ namespace ypdf::parser {
 
 template< typename Iterator >
 bool xreftbl(Iterator first, Iterator &iter, Iterator last,
-             std::vector< ast::xref_t > &attr, error_ctx_t &err)
+             std::vector< ast::xref_t > &attr, ast::dict_t &trailer_,
+             error_ctx_t &err)
 {
     std::vector< ast::xref_t > section;
-    ast::dict_t                trailer_;
 
     if (!parser::xrefs(first, iter, last, section, err))
         return false;

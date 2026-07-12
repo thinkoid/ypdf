@@ -88,4 +88,22 @@ BOOST_AUTO_TEST_CASE(indirect_length_embedded_endstream)
     BOOST_TEST(fetch_stream(data) == data);
 }
 
+// The chain-loaded document retains its trailer dictionary.
+BOOST_AUTO_TEST_CASE(trailer_retained)
+{
+    pdf_builder b;
+    b.add(1, "<< /Type /Catalog >>");
+    const std::string pdf = b.finish(2, 1);
+
+    auto doc = ypdf::model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_TEST(bool(doc));
+
+    BOOST_TEST(!doc->trailer.empty());
+    BOOST_TEST(ast::has(doc->trailer, "/Root"));
+
+    const auto &root = ast::at(doc->trailer, "/Root");
+    BOOST_TEST(ast::is< ast::ref_t >(root));
+    BOOST_TEST((ast::as< ast::ref_t >(root) == ast::ref_t{ 1, 0 }));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

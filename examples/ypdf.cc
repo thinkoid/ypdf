@@ -42,6 +42,7 @@ options_t::options_t(int argc, char **argv)
     config.add_options()
         ( "hex", "write binary data as ASCII hex")
         ( "deflate", "deflate compressed streams")
+        ( "trailer", "print the trailer dictionary and exit")
         ( "type,t", ::po::value< std::string >(), "filter objects by type")
         ( "ref,r",  ::po::value< int >(), "filter objects by ref number")
         ("input,i", ::po::value< std::string >(), "input (file).");
@@ -220,6 +221,11 @@ static void run_with(const options_t &opts)
     if (!opt)
         throw std::runtime_error("xrefs parsing failed");
     auto &doc = *opt;
+
+    if (opts.have("trailer")) {
+        std::cout << doc.trailer << std::endl;
+        return;
+    }
 
     const auto in_use = [](const ast::xref_t &xref) {
         return !ast::is< ast::free_xref_t >(xref);

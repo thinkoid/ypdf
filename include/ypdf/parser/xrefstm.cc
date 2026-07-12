@@ -229,7 +229,8 @@ inline auto xrefstm_xrefs(const ast::dict_t &dict, const ast::stream_t &stream)
 
 template< typename Iterator >
 bool xrefstm(Iterator first, Iterator &iter, Iterator last,
-             std::vector< ast::xref_t > &attr, error_ctx_t &err)
+             std::vector< ast::xref_t > &attr, ast::dict_t &trailer_,
+             error_ctx_t &err)
 {
     ast::iobj_t iobj_;
 
@@ -270,6 +271,9 @@ bool xrefstm(Iterator first, Iterator &iter, Iterator last,
         if (0 <= off && off <= std::distance(first, last))
             std::advance((iter = first), off);
     }
+
+    // An xref stream's own dictionary is the section's trailer.
+    trailer_ = dict;
 
     return true;
 }

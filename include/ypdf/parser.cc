@@ -38,7 +38,8 @@ void report(Iterator first, Iterator start, Iterator iter, Iterator last,
 
 template< typename Iterator >
 bool parse(Iterator first, Iterator &iter, Iterator last,
-           std::vector< parser::ast::xref_t > &attr)
+           std::vector< parser::ast::xref_t > &attr,
+           parser::ast::dict_t &trailer)
 {
     using namespace parser;
 
@@ -70,15 +71,29 @@ bool parse(Iterator first, Iterator &iter, Iterator last,
             break;
 
         std::vector< ast::xref_t > section;
+        ast::dict_t                trailer_;
 
-        if (!xrefs_section(first, iter, last, section, err))
+        if (!xrefs_section(first, iter, last, section, trailer_, err))
             return ypdf::detail::report(first, start, iter, last, err, "xref section"),
                    false;
 
         table.insert(table.end(), section.begin(), section.end());
+
+        // The chain is walked newest-first: the first trailer seen is the
+        // document's (newest wins, as with the xref entries).
+        if (trailer.empty())
+            trailer = std::move(trailer_);
     }
 
     return attr = std::move(table), true;
+}
+
+template< typename Iterator >
+bool parse(Iterator first, Iterator &iter, Iterator last,
+           std::vector< parser::ast::xref_t > &attr)
+{
+    parser::ast::dict_t ignore;
+    return parse(first, iter, last, attr, ignore);
 }
 
 template< typename Iterator >

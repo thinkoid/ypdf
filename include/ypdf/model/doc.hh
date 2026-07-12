@@ -11,6 +11,10 @@
 //   xrefs   -- the cross-reference table: one entry per object, ordered by
 //              object number, the newest version of each (incremental updates
 //              already folded)
+//   trailer -- the document trailer: the NEWEST one in the update chain (the
+//              same newest-wins policy as xrefs; an xref stream's own dict
+//              plays the role for that section).  Empty when none was
+//              recovered.
 //   cache   -- the fetch() memo: object number -> object, grown lazily on
 //              first fetch.  An unordered_map for node stability: references
 //              fetch() hands out survive later growth.
@@ -36,6 +40,7 @@ struct doc_t
 {
     std::ranges::subrange< const char * > source;
     std::vector< ast::xref_t > xrefs;
+    ast::dict_t trailer;
     std::unordered_map< int, ast::iobj_t > cache;
 };
 

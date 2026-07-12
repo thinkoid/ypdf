@@ -145,7 +145,8 @@ bool xrefs(Iterator first, Iterator &iter, Iterator last,
 
 template< typename Iterator >
 bool xrefs_section(Iterator first, Iterator &iter, Iterator last,
-                   std::vector< ast::xref_t > &attr, error_ctx_t &err)
+                   std::vector< ast::xref_t > &attr, ast::dict_t &trailer_,
+                   error_ctx_t &err)
 {
     if (iter == last)
         return fail(first, iter, err, "xref section");
@@ -153,9 +154,9 @@ bool xrefs_section(Iterator first, Iterator &iter, Iterator last,
     using namespace parser;
 
     if (std::isdigit(*iter))
-        return xrefstm(first, iter, last, attr, err);
+        return xrefstm(first, iter, last, attr, trailer_, err);
     else if ('x' == *iter)
-        return xreftbl(first, iter, last, attr, err);
+        return xreftbl(first, iter, last, attr, trailer_, err);
     else
         return fail(first, iter, err, "xref section");
 }

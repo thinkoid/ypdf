@@ -273,12 +273,14 @@ load_xrefs(const char *first, const char *last)
     const char *iter = first;
 
     std::vector< ast::xref_t > xrefs;
-    if (!ypdf::parse(first, iter, last, xrefs))
+    ast::dict_t                trailer;
+
+    if (!ypdf::parse(first, iter, last, xrefs, trailer))
         return {};
 
     canonicalize(xrefs);
 
-    return doc_t{ { first, last }, std::move(xrefs) };
+    return doc_t{ { first, last }, std::move(xrefs), std::move(trailer) };
 }
 
 // Scan the document for indirect objects, returning their xref entries in

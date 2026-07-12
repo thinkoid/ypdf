@@ -5,6 +5,7 @@
 #define YPDF_PARSER_XREF_HH
 
 #include <ypdf/detail/defs.hh>
+#include <ypdf/parser/ast/dict.hh>
 #include <ypdf/parser/ast/xref.hh>
 #include <ypdf/parser/error.hh>
 
@@ -24,7 +25,7 @@ bool xrefs(Iterator, Iterator &, Iterator, std::vector< ast::xref_t > &,
 
 template< typename Iterator >
 bool xrefs_section(Iterator, Iterator &, Iterator, std::vector< ast::xref_t > &,
-                   error_ctx_t &);
+                   ast::dict_t &, error_ctx_t &);
 
 } // ypdf::parser
 
