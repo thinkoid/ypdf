@@ -98,11 +98,13 @@ bool parse(Iterator first, Iterator &iter, Iterator last,
 
 template< typename Iterator >
 bool parse(Iterator first, Iterator &iter, Iterator last,
-           std::vector< parser::ast::iobj_t > &attr)
+           std::vector< parser::ast::iobj_t > &attr,
+           std::vector< parser::ast::dict_t > &trailers)
 {
     using namespace ypdf::parser;
 
     std::vector< ast::iobj_t > xs;
+    std::vector< ast::dict_t > ts;
     error_ctx_t                err;
 
     for (SKIP; iter != last; SKIP) {
@@ -131,12 +133,16 @@ bool parse(Iterator first, Iterator &iter, Iterator last,
             //
             // trailer
             //
-            ast::dict_t ignore;
+            ast::dict_t trailer_;
 
-            if (!trailer(first, iter, last, ignore, err)) {
+            if (!trailer(first, iter, last, trailer_, err)) {
                 ypdf::detail::report(first, start, iter, last, err, "trailer");
                 return false;
             }
+
+            // Kept in sweep order (oldest first): the caller decides which one
+            // speaks for the document.
+            ts.emplace_back(std::move(trailer_));
         } break;
 
         case 'x': {
@@ -169,7 +175,15 @@ bool parse(Iterator first, Iterator &iter, Iterator last,
         }
     }
 
-    return std::swap(xs, attr), true;
+    return std::swap(xs, attr), std::swap(ts, trailers), true;
+}
+
+template< typename Iterator >
+bool parse(Iterator first, Iterator &iter, Iterator last,
+           std::vector< parser::ast::iobj_t > &attr)
+{
+    std::vector< parser::ast::dict_t > ignore;
+    return parse(first, iter, last, attr, ignore);
 }
 
 } // namespace ypdf

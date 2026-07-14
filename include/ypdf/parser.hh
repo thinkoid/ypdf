@@ -38,6 +38,10 @@ template< typename Iterator >
 bool parse(Iterator, Iterator &, Iterator, std::vector< parser::ast::xref_t > &);
 
 template< typename Iterator >
+bool parse(Iterator, Iterator &, Iterator, std::vector< parser::ast::iobj_t > &,
+           std::vector< parser::ast::dict_t > &);
+
+template< typename Iterator >
 bool parse(Iterator, Iterator &, Iterator, std::vector< parser::ast::iobj_t > &);
 
 } // namespace ypdf

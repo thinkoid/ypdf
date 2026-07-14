@@ -283,18 +283,27 @@ load_xrefs(const char *first, const char *last)
     return doc_t{ { first, last }, std::move(xrefs), std::move(trailer) };
 }
 
-// Scan the document for indirect objects, returning their xref entries in
-// scan order (front to back, so the newest version of an object is the LAST
-// seen).  The parsed bodies are dropped: fetch() re-parses from the recorded
-// offsets, which restores the indirect-/Length re-framing the scan alone
-// cannot do.
-std::optional< std::vector< ast::xref_t > >
+// What a linear sweep of the document yields: where every indirect object was
+// found, and every trailer dictionary passed on the way -- both in scan order
+// (front to back, so the newest of each is the LAST seen).
+struct sweep_t
+{
+    std::vector< ast::xref_t > xrefs;
+    std::vector< ast::dict_t > trailers;
+};
+
+// Scan the document for indirect objects and trailers.  The parsed bodies are
+// dropped: fetch() re-parses from the recorded offsets, which restores the
+// indirect-/Length re-framing the scan alone cannot do.
+std::optional< sweep_t >
 scan(const char *first, const char *last)
 {
     const char *iter = first;
 
     std::vector< ast::iobj_t > objs;
-    if (!ypdf::parse(first, iter, last, objs) || objs.empty())
+    std::vector< ast::dict_t > trailers;
+
+    if (!ypdf::parse(first, iter, last, objs, trailers) || objs.empty())
         return {};
 
     std::vector< ast::xref_t > xrefs;
@@ -303,7 +312,7 @@ scan(const char *first, const char *last)
     for (const auto &o : objs)
         xrefs.push_back(o.xref);
 
-    return xrefs;
+    return sweep_t{ std::move(xrefs), std::move(trailers) };
 }
 
 // Reconstruct the canonical table from scanned entries: reverse so that
@@ -317,16 +326,34 @@ repair(std::vector< ast::xref_t > xrefs)
     return xrefs;
 }
 
+// Pick the trailer that speaks for the document: the newest (last swept) one
+// that names a /Root, since that is the entry point the rest of the model
+// needs.  Falling back to the newest non-empty one keeps a /Root-less trailer's
+// /Encrypt and /ID -- malformed, but this is the path for malformed files.
+ast::dict_t
+pick_trailer(std::vector< ast::dict_t > trailers)
+{
+    for (auto &d : trailers | std::views::reverse)
+        if (ast::has(d, "/Root"))
+            return std::move(d);
+
+    if (!trailers.empty())
+        return std::move(trailers.back());
+
+    return {};
+}
+
 // Backup load for a broken or missing chain: synthesize the table from where
 // the objects were found.
 std::optional< doc_t >
 load_scan(const char *first, const char *last)
 {
-    auto xrefs = scan(first, last);
-    if (!xrefs)
+    auto swept = scan(first, last);
+    if (!swept)
         return {};
 
-    return doc_t{ { first, last }, repair(std::move(*xrefs)) };
+    return doc_t{ { first, last }, repair(std::move(swept->xrefs)),
+                  pick_trailer(std::move(swept->trailers)) };
 }
 
 } // namespace

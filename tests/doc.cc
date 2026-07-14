@@ -106,4 +106,57 @@ BOOST_AUTO_TEST_CASE(trailer_retained)
     BOOST_TEST((ast::as< ast::ref_t >(root) == ast::ref_t{ 1, 0 }));
 }
 
+// The /Root the loaded document ended up with, as an object number.
+static int root_num(const std::string &pdf)
+{
+    auto doc = ypdf::model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_TEST(bool(doc));
+
+    BOOST_TEST(ast::has(doc->trailer, "/Root"));
+    const auto &root = ast::at(doc->trailer, "/Root");
+
+    BOOST_TEST(ast::is< ast::ref_t >(root));
+    return ast::as< ast::ref_t >(root).num;
+}
+
+// Point startxref past the end of the file: the chain is unusable, so load()
+// must fall back to the linear scan.
+static std::string break_startxref(std::string pdf)
+{
+    const auto i = pdf.rfind("startxref\n");
+    BOOST_REQUIRE(i != std::string::npos);
+
+    const auto off = i + sizeof "startxref\n" - 1;
+    return pdf.replace(off, pdf.find('\n', off) - off, "999999999");
+}
+
+// The scan path recovers the trailer too: the sweep passes it on its way
+// through the file, so a document with a broken chain still knows its /Root.
+BOOST_AUTO_TEST_CASE(scan_trailer_retained)
+{
+    pdf_builder b;
+    b.add(1, "<< /Type /Catalog >>");
+
+    BOOST_TEST(root_num(break_startxref(b.finish(2, 1))) == 1);
+}
+
+// Two update sections, and the chain is broken -- so the sweep sees both
+// trailers, oldest first.  The newest (last) one speaks for the document, the
+// same newest-wins policy the xref entries follow.
+BOOST_AUTO_TEST_CASE(scan_trailer_newest_wins)
+{
+    // Offsets are deliberately bogus: the sweep ignores the xref tables (it
+    // records where it actually finds the objects) and reads only the trailers.
+    const std::string pdf =
+        "%PDF-1.7\n"
+        "1 0 obj\n<< /Type /Catalog >>\nendobj\n"
+        "xref\n0 1\n0000000000 65535 f \n"
+        "trailer\n<< /Size 2 /Root 1 0 R >>\nstartxref\n0\n%%EOF\n"
+        "2 0 obj\n<< /Type /Catalog >>\nendobj\n"
+        "xref\n0 1\n0000000000 65535 f \n"
+        "trailer\n<< /Size 3 /Root 2 0 R /Prev 0 >>\nstartxref\n0\n%%EOF\n";
+
+    BOOST_TEST(root_num(pdf) == 2);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
