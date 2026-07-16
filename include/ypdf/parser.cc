@@ -79,6 +79,38 @@ bool parse(Iterator first, Iterator &iter, Iterator last,
 
         table.insert(table.end(), section.begin(), section.end());
 
+        // A hybrid-reference file: a classic trailer's /XRefStm names an xref
+        // stream carrying the entries this section hides from pre-1.5 readers
+        // (the ObjStm residents).  Parse that one section as a side trip --
+        // appended after the classic entries, so the classic section wins the
+        // newest-first collapse -- and drop its dictionary and its /Prev: the
+        // classic chain drives the trailer and the walk (stock behavior).
+        if (ast::has(trailer_, "/XRefStm") &&
+            ast::is< int >(ast::at(trailer_, "/XRefStm"))) {
+            // Bounds-check in off_t, as with /Prev: a negative or out-of-range
+            // offset must not move the iterator outside [first, last) (UB) --
+            // the key is simply ignored.  The seen set already covers the side
+            // trip: a revisited offset is skipped, not re-parsed.
+            const off_t off = as< int >(ast::at(trailer_, "/XRefStm"));
+
+            if (0 <= off && off < std::distance(first, last) &&
+                seen.insert(off).second) {
+                auto side = first;
+                std::advance(side, off);
+
+                std::vector< ast::xref_t > entries;
+                ast::dict_t ignore;
+
+                if (!xrefs_section(first, side, last, entries, ignore, err)) {
+                    ypdf::detail::report(first, start, side, last, err,
+                                         "hybrid xref stream");
+                    return false;
+                }
+
+                table.insert(table.end(), entries.begin(), entries.end());
+            }
+        }
+
         // The chain is walked newest-first: the first trailer seen is the
         // document's (newest wins, as with the xref entries).
         if (trailer.empty())

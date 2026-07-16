@@ -208,4 +208,125 @@ BOOST_AUTO_TEST_CASE(scan_catalog_added_to_rootless_trailer)
     BOOST_TEST((ast::as< ast::ref_t >(root) == ast::ref_t{ 1, 0 }));
 }
 
+// A big-endian 16-bit field of an xref-stream entry (/W [ 1 2 1 ]).
+static std::string be16(size_t v)
+{
+    return { char((v >> 8) & 0xff), char(v & 0xff) };
+}
+
+// A hybrid-reference file: the classic table covers only the visible objects
+// and the trailer's /XRefStm names an xref stream locating the hidden ones --
+// here object 4, inside the object stream 2.  Following the key is the only
+// way object 4 resolves at all.
+BOOST_AUTO_TEST_CASE(hybrid_xrefstm_followed)
+{
+    std::string pdf = "%PDF-1.7\n";
+
+    const size_t off1 = pdf.size();
+    pdf += "1 0 obj\n<< /Type /Catalog >>\nendobj\n";
+
+    // Object 4 sits at index 0 of the object stream: "4 0" pairs, then bodies.
+    const std::string pairs = "4 0 ";
+    const std::string inner = "<< /Hidden 1 >>";
+    const size_t off2 = pdf.size();
+    pdf += "2 0 obj\n<< /Type /ObjStm /N 1 /First " +
+           std::to_string(pairs.size()) + " /Length " +
+           std::to_string(pairs.size() + inner.size()) + " >>\nstream\n" + pairs +
+           inner + "\nendstream\nendobj\n";
+
+    // The xref stream (object 3) lists objects 2..4: the two streams by
+    // offset, object 4 as compressed (in object stream 2, index 0).
+    const size_t off3 = pdf.size();
+    std::string rows;
+    rows += '\x01'; rows += be16(off2); rows += '\x00';
+    rows += '\x01'; rows += be16(off3); rows += '\x00';
+    rows += '\x02'; rows += be16(2);    rows += '\x00';
+    pdf += "3 0 obj\n<< /Type /XRef /Size 5 /W [ 1 2 1 ] /Index [ 2 3 ] "
+           "/Length " + std::to_string(rows.size()) + " >>\nstream\n" +
+           rows + "\nendstream\nendobj\n";
+
+    const size_t xo = pdf.size();
+    char e[32];
+    std::snprintf(e, sizeof e, "%010zu 00000 n \n", off1);
+    pdf += "xref\n0 2\n0000000000 65535 f \n";
+    pdf += e;
+    pdf += "trailer\n<< /Size 5 /Root 1 0 R /XRefStm " +
+           std::to_string(off3) + " >>\nstartxref\n" + std::to_string(xo) +
+           "\n%%EOF\n";
+
+    auto doc = ypdf::model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_TEST(bool(doc));
+
+    // The classic trailer speaks for the document, not the stream's dict.
+    BOOST_TEST(ast::has(doc->trailer, "/XRefStm"));
+
+    const ast::iobj_t &o = ypdf::model::fetch(*doc, ast::ref_t{ 4, 0 });
+    BOOST_REQUIRE(o.body.size() == 1u);
+    BOOST_TEST(ast::is< ast::dict_t >(o.body[0]));
+    BOOST_TEST(ast::has(ast::as< ast::dict_t >(o.body[0]), "/Hidden"));
+}
+
+// The same object number in the classic section and its /XRefStm stream: the
+// classic entry wins (stock reads the table before the stream, first wins).
+BOOST_AUTO_TEST_CASE(hybrid_classic_entry_wins)
+{
+    std::string pdf = "%PDF-1.7\n";
+
+    const size_t shadow = pdf.size();
+    pdf += "1 0 obj\n<< /Which /Shadow >>\nendobj\n";
+
+    const size_t classic = pdf.size();
+    pdf += "1 0 obj\n<< /Which /Classic >>\nendobj\n";
+
+    // The stream claims object 1 is the shadow copy; the classic table below
+    // says otherwise.
+    const size_t off3 = pdf.size();
+    std::string rows;
+    rows += '\x01'; rows += be16(shadow); rows += '\x00';
+    rows += '\x01'; rows += be16(off3);   rows += '\x00';
+    pdf += "3 0 obj\n<< /Type /XRef /Size 4 /W [ 1 2 1 ] /Index [ 1 1 3 1 ] "
+           "/Length " + std::to_string(rows.size()) + " >>\nstream\n" +
+           rows + "\nendstream\nendobj\n";
+
+    const size_t xo = pdf.size();
+    char e[32];
+    std::snprintf(e, sizeof e, "%010zu 00000 n \n", classic);
+    pdf += "xref\n0 2\n0000000000 65535 f \n";
+    pdf += e;
+    pdf += "trailer\n<< /Size 4 /Root 1 0 R /XRefStm " +
+           std::to_string(off3) + " >>\nstartxref\n" + std::to_string(xo) +
+           "\n%%EOF\n";
+
+    auto doc = ypdf::model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_TEST(bool(doc));
+
+    const ast::iobj_t &o = ypdf::model::fetch(*doc, ast::ref_t{ 1, 0 });
+    BOOST_REQUIRE(o.body.size() == 1u);
+    BOOST_REQUIRE(ast::is< ast::dict_t >(o.body[0]));
+
+    const auto &which = ast::at(ast::as< ast::dict_t >(o.body[0]), "/Which");
+    BOOST_TEST(ast::is< ast::name_t >(which));
+    BOOST_TEST((ast::as< ast::name_t >(which) == "/Classic"));
+}
+
+// An out-of-range /XRefStm offset is ignored, like an out-of-range /Prev: the
+// chain load still succeeds on the classic table alone.
+BOOST_AUTO_TEST_CASE(hybrid_bogus_xrefstm_ignored)
+{
+    std::string pdf = "%PDF-1.7\n";
+
+    const size_t off1 = pdf.size();
+    pdf += "1 0 obj\n<< /Type /Catalog >>\nendobj\n";
+
+    const size_t xo = pdf.size();
+    char e[32];
+    std::snprintf(e, sizeof e, "%010zu 00000 n \n", off1);
+    pdf += "xref\n0 2\n0000000000 65535 f \n";
+    pdf += e;
+    pdf += "trailer\n<< /Size 2 /Root 1 0 R /XRefStm 999999999 >>\n"
+           "startxref\n" + std::to_string(xo) + "\n%%EOF\n";
+
+    BOOST_TEST(root_num(pdf) == 1);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
