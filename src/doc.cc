@@ -285,11 +285,13 @@ load_xrefs(const char *first, const char *last)
 
 // What a linear sweep of the document yields: where every indirect object was
 // found, and every trailer dictionary passed on the way -- both in scan order
-// (front to back, so the newest of each is the LAST seen).
+// (front to back, so the newest of each is the LAST seen) -- plus the newest
+// /Type /Catalog object, the root candidate should no trailer name one.
 struct sweep_t
 {
     std::vector< ast::xref_t > xrefs;
     std::vector< ast::dict_t > trailers;
+    std::optional< ast::ref_t > catalog;
 };
 
 // Scan the document for indirect objects and trailers.  The parsed bodies are
@@ -309,10 +311,23 @@ scan(const char *first, const char *last)
     std::vector< ast::xref_t > xrefs;
     xrefs.reserve(objs.size());
 
-    for (const auto &o : objs)
+    std::optional< ast::ref_t > catalog;
+
+    for (const auto &o : objs) {
         xrefs.push_back(o.xref);
 
-    return sweep_t{ std::move(xrefs), std::move(trailers) };
+        // Incremental updates append, so the last catalog swept is the newest
+        // -- the same newest-wins policy the entries and trailers follow.
+        if (!o.body.empty() && ast::is< ast::dict_t >(o.body[0])) {
+            const auto &d = ast::as< ast::dict_t >(o.body[0]);
+            if (ast::has(d, "/Type") &&
+                ast::is< ast::name_t >(ast::at(d, "/Type")) &&
+                ast::as< ast::name_t >(ast::at(d, "/Type")) == "/Catalog")
+                catalog = o.xref.ref();
+        }
+    }
+
+    return sweep_t{ std::move(xrefs), std::move(trailers), catalog };
 }
 
 // Reconstruct the canonical table from scanned entries: reverse so that
@@ -352,8 +367,17 @@ load_scan(const char *first, const char *last)
     if (!swept)
         return {};
 
+    auto trailer = pick_trailer(std::move(swept->trailers));
+
+    // No swept trailer named a /Root: the newest /Type /Catalog object stands
+    // in for it, added to whatever trailer was kept so its /Encrypt and /ID
+    // survive.  (Stock 3.04 has no such fallback -- it just fails; this
+    // extends its newest-/Root-wins policy to the catalog objects themselves.)
+    if (!ast::has(trailer, "/Root") && swept->catalog)
+        ast::value(trailer, "/Root") = *swept->catalog;
+
     return doc_t{ { first, last }, repair(std::move(swept->xrefs)),
-                  pick_trailer(std::move(swept->trailers)) };
+                  std::move(trailer) };
 }
 
 } // namespace

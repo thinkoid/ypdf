@@ -159,4 +159,53 @@ BOOST_AUTO_TEST_CASE(scan_trailer_newest_wins)
     BOOST_TEST(root_num(pdf) == 2);
 }
 
+// Broken chain and no trailer at all: the sweep synthesizes the /Root from
+// the object that is a /Type /Catalog.
+BOOST_AUTO_TEST_CASE(scan_catalog_synthesized)
+{
+    const std::string pdf =
+        "%PDF-1.7\n"
+        "1 0 obj\n<< /Length 5 >>\nstream\nhello\nendstream\nendobj\n"
+        "2 0 obj\n<< /Type /Catalog >>\nendobj\n"
+        "startxref\n999999999\n%%EOF\n";
+
+    BOOST_TEST(root_num(pdf) == 2);
+}
+
+// Two catalogs: the newest (last swept) one wins, the same policy as the
+// entries and trailers.
+BOOST_AUTO_TEST_CASE(scan_catalog_newest_wins)
+{
+    const std::string pdf =
+        "%PDF-1.7\n"
+        "1 0 obj\n<< /Type /Catalog >>\nendobj\n"
+        "2 0 obj\n<< /Type /Catalog >>\nendobj\n"
+        "startxref\n999999999\n%%EOF\n";
+
+    BOOST_TEST(root_num(pdf) == 2);
+}
+
+// A /Root-less trailer is kept for its /Encrypt and /ID; the synthesized
+// /Root is added to it, not substituted for it.
+BOOST_AUTO_TEST_CASE(scan_catalog_added_to_rootless_trailer)
+{
+    const std::string pdf =
+        "%PDF-1.7\n"
+        "1 0 obj\n<< /Type /Catalog >>\nendobj\n"
+        "xref\n0 1\n0000000000 65535 f \n"
+        "trailer\n<< /Size 2 /ID [ <00> <00> ] >>\n"
+        "startxref\n999999999\n%%EOF\n";
+
+    auto doc = ypdf::model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_TEST(bool(doc));
+
+    BOOST_TEST(ast::has(doc->trailer, "/ID"));
+
+    BOOST_TEST(ast::has(doc->trailer, "/Root"));
+    const auto &root = ast::at(doc->trailer, "/Root");
+
+    BOOST_TEST(ast::is< ast::ref_t >(root));
+    BOOST_TEST((ast::as< ast::ref_t >(root) == ast::ref_t{ 1, 0 }));
+}
+
 BOOST_AUTO_TEST_SUITE_END()
