@@ -21,6 +21,37 @@ Regenerate after changing the example or the script:
 cd doc/demo && ./mkcast.py session.toml -o demo.svg
 ```
 
+## The stages
+
+`steps/` holds the example at five points in its construction — link, load,
+enumerate, name the kinds, finish — each a whole file rather than a patch,
+because the steps are not additive: adding the kind column *rewrites* a
+`printf` instead of appending to it.
+
+```
+01-link.cc        include the header, empty main: does it link at all
+02-load.cc        map the file, model::load, count what came back
+03-enumerate.cc   walk the xrefs, print number, generation and /Type
+04-kind.cc        a visitor over the variant, and a kind column
+05-objects.cc     stream sizes, the tally -- and it is now the example
+```
+
+`check.sh` compiles each of them the way a stranger would, against an
+installed ypdf through `pkg-config`, outside the build tree:
+
+```sh
+doc/demo/steps/check.sh
+```
+
+It stages the install in a temporary directory, so it needs no root. Its last
+act is `cmp 05-objects.cc examples/objects.cc` — the stages cannot drift away
+from the example without that failing.
+
+Watch the counts while it runs: stage 2 reports **10 xrefs** and stage 3 lists
+**9 objects**. Nothing is wrong. Object 0 is the free entry at the head of
+every cross-reference table, and it is `if (iobj.body.empty()) continue;` that
+drops it.
+
 ## Why SVG and not a GIF
 
 Text stays text. It is crisp at any zoom, it costs ~70 KiB instead of a couple
