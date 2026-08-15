@@ -47,6 +47,11 @@ memoized, and reaches into compressed object streams, which the sweep cannot.
 Stream decoding is a `boost::iostreams` filter chain, resolved up front from
 `/Filter` and `/DecodeParms` rather than negotiated as the bytes flow.
 
+**There is no decryption.** ypdf does not implement the standard security
+handler, or any other; an encrypted document's strings and streams are read as
+the ciphertext they are. `/Encrypt` survives in the trailer and is otherwise
+ignored. This is a deliberate boundary, not a gap waiting to be filled.
+
 ## How it is tested
 
 Three kinds of check, because unit tests alone would not have found most of
@@ -87,10 +92,14 @@ The mupdf set is part of the default corpus and is not counted here:
 
 The decode oracle is the one to read closely: **not one stream ypdf decodes
 disagrees with xpdf**. The thirteen it scores against are streams ypdf declined
-to decode at all, in nine files, mostly Isartor's deliberate breakage. The
-parser's seventeen differences are the categories the script expects and does
-not treat as bugs — object streams, incremental updates, dropped nulls — and
-seven more files xpdf parses that ypdf does not.
+to decode at all, in nine files, mostly Isartor's deliberate breakage — none of
+them encrypted. The parser's seventeen differences are the categories the
+script expects and does not treat as bugs — object streams, incremental
+updates, dropped nulls — and seven more files xpdf parses that ypdf does not.
+
+Read the percentages knowing what the corpus does not contain: not one of the
+485 files is encrypted, so nothing here exercises the boundary above, and
+nothing here should be taken as evidence about encrypted documents.
 
 Reproduce with either script; both take seconds:
 
