@@ -75,6 +75,29 @@ JHOVE's Cabinet of Horrors for deliberately broken ones, plus mupdf's test
 files. [`tools/sweep.cc`](tools/sweep.cc) is the triage companion: one file per
 process, so a hang or a crash under `timeout` cannot take a whole run down.
 
+### Where it stands
+
+Both oracles over the 485 files of `xpdf-corpus` at `c40e189`, run 2026-08-15.
+The mupdf set is part of the default corpus and is not counted here:
+
+| oracle | xpdf, the reference | identical | differing | ypdf declined |
+|---|---|---|---|---|
+| decode | 2118 decoded streams | **2105 — 99%** | 0 | 13 |
+| parser | 485 files parsed | **461 — 96%** of the 478 both parsed | 17 | 7 |
+
+The decode oracle is the one to read closely: **not one stream ypdf decodes
+disagrees with xpdf**. The thirteen it scores against are streams ypdf declined
+to decode at all, in nine files, mostly Isartor's deliberate breakage. The
+parser's seventeen differences are the categories the script expects and does
+not treat as bugs — object streams, incremental updates, dropped nulls — and
+seven more files xpdf parses that ypdf does not.
+
+Reproduce with either script; both take seconds:
+
+```sh
+tools/xstream-oracle.sh ~/build/xpdf-corpus/{solid,malformed}
+```
+
 The two projects keep each other honest — the old code checks the new design,
 the new design questions the old code. Several fixes in the list above began as
 an oracle disagreement rather than a failing test, and at least one ended with
