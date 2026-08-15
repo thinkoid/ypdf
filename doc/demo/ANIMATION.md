@@ -96,14 +96,19 @@ pristine install and would fail if the shown command had gone stale.
 ## Two animations
 
 ```
-demo.svg       what you get: the finished example, compiled, run
-workflow.svg   how you get there: one scratch file, five sittings
+workflow.svg   the README's: one scratch file grown in five sittings
+demo.svg       the finished example, paged through, compiled, run
 ```
 
-`workflow.svg` is the longer of the two by design — a minute and a half — and
-belongs below the fold, not at the top of the README. It grows one scratch
-file through the five `steps/` sources — typing each difference in place,
-compiling, running — so the listing on screen gains a column at a time.
+`workflow.svg` is what the README shows. It grows one scratch file through the
+five `steps/` sources — typing each difference in place, compiling, running —
+so the listing on screen gains a column at a time. It runs about a minute and
+a half, which is long for a README image and worth it: it answers *how do I
+write this*, where the shorter one only answered *what does it print*.
+
+`demo.svg` is no longer on the page. It stays because it is the regression
+test for this generator — `session.toml` is the only session using the pager,
+and it has to regenerate byte for byte across any change here.
 
 Regenerate it the same way:
 
