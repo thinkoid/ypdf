@@ -14,6 +14,7 @@ install_headers(
     'ypdf/parser/ast/obj.hh',
     'ypdf/parser/ast/obj_fwd.hh',
     'ypdf/parser/ast/ref.hh',
+    'ypdf/parser/ast/sequence.hh',
     'ypdf/parser/ast/stream.hh',
     'ypdf/parser/ast/string.hh',
     'ypdf/parser/ast/xref.hh',
@@ -50,6 +51,8 @@ install_headers(
     'ypdf/parser/stream.hh',
     'ypdf/parser/string.cc',
     'ypdf/parser/string.hh',
+    'ypdf/parser/trivia.cc',
+    'ypdf/parser/trivia.hh',
     'ypdf/parser/trailer.cc',
     'ypdf/parser/trailer.hh',
     'ypdf/parser/xref.cc',
@@ -68,10 +71,16 @@ install_headers(
     'ypdf/stream/lzw_input_filter.hh',
     'ypdf/stream/lzw_output_filter.hh',
     'ypdf/stream/decode.hh',
+    'ypdf/stream/ccittfax_input_filter.hh',
     'ypdf/stream/runlength_input_filter.hh',
     'ypdf/stream/png_predictor_input_filter.hh',
     'ypdf/stream/tiff_predictor_input_filter.hh',
     'ypdf/stream/jbig2_input_filter.hh',
-    'ypdf/stream/jpx_input_filter.hh'
+    'ypdf/stream/jpx_input_filter.hh',
+
+    # Without this the whole tree lands flat in $includedir: <ypdf/...> never
+    # resolves for an installed consumer, and names as common as ctype.hh and
+    # error.hh sit next to the system headers.
+    preserve_path : true
     )
 
