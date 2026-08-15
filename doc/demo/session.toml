@@ -7,7 +7,7 @@
 [terminal]
 root = "../.."
 cols = 84
-rows = 30
+rows = 22
 font_size = 15
 title = "ypdf — enumerate the objects in a PDF"
 cwd_label = "ypdf "
