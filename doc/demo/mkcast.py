@@ -331,6 +331,10 @@ class Cast:
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\r")
 
 
+# Rows kept between the cursor and the bottom of the screen while typing, so
+# the line being written is never the last one visible.
+FOLLOW = 2
+
 _PLANS = {}
 
 
@@ -549,14 +553,28 @@ def render_edit(cast, step, root, t0, cfg):
         room = max(0, len(lines) - h["above"] - view_rows)
         tops[k] = max(0, min(room, h["pos"] - h["above"] - view_rows // 3))
 
-    scroll = [(t0, -cast.scroll_row * cast.lh)]
-    for k in order:
-        m0, m1 = hunks[k]["move"]
-        scroll.append((t0 + m0, scroll[-1][1]))
-        scroll.append((t0 + m1, -tops[k] * cast.lh))
+    top = cast.scroll_row
+    scroll = [(t0, -top * cast.lh)]
 
-    if order:
-        cast.scroll_row = tops[order[-1]]
+    for k in order:
+        h = hunks[k]
+        m0, m1 = h["move"]
+
+        scroll.append((t0 + m0, -top * cast.lh))
+        top = tops[k]
+        scroll.append((t0 + m1, -top * cast.lh))
+
+        # Then follow the cursor down.  A hunk taller than the window -- the
+        # kind() visitor is eighteen lines into a twenty-one row screen --
+        # otherwise types its tail under the status bar and off the screen.
+        for q, (ta, tb) in enumerate(h["lines_at"]):
+            want = max(top, h["pos"] + q - h["above"] - view_rows + 1 + FOLLOW)
+            if want != top:
+                scroll.append((t0 + ta, -top * cast.lh))
+                top = want
+                scroll.append((t0 + tb, -top * cast.lh))
+
+    cast.scroll_row = top
 
     scls, sattr = cast.timeline_y(scroll, smooth=True)
 

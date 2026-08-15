@@ -165,6 +165,12 @@ A replaced line is drawn where its replacement will go and leaves when the
 cursor reaches it, so the pause between the two reads as an editor's
 kill-and-retype rather than a cut.
 
+The viewport stops once per hunk and then **follows the cursor**, keeping two
+rows between it and the status line. Without that, a hunk taller than the
+window types its tail off the bottom of the screen — the `kind()` visitor is
+eighteen lines into a twenty-one row terminal, and its last six alternatives
+were being written where nobody could see them.
+
 ## Columns that cannot drift
 
 Every span is placed at `column × cell-width` and carries `textLength` with
