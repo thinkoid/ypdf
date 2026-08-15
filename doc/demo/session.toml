@@ -1,0 +1,37 @@
+# The README animation, as a script.  ./mkcast.py session.toml -o demo.svg
+#
+# `cmd` is what the viewer sees typed; `run` is what actually executes when
+# the two must differ (a forced rebuild, an absolute path).  Output is never
+# written here -- it is captured from the real run.
+
+[terminal]
+root = "../.."
+cols = 84
+rows = 30
+font_size = 15
+title = "ypdf — enumerate the objects in a PDF"
+cwd_label = "ypdf "
+prompt = "$ "
+typing_cps = 26
+loop_pause = 2.5
+
+[[step]]
+kind = "pager"
+file = "examples/objects.cc"
+status = "examples/objects.cc"
+lead = 0.8
+scroll_seconds = 13.0
+hold = 1.2
+
+[[step]]
+kind = "command"
+cmd = "ninja -C build examples/ypdf-objects"
+run = "touch examples/objects.cc && ninja -C build examples/ypdf-objects"
+output_seconds = 0.9
+hold = 0.7
+
+[[step]]
+kind = "command"
+cmd = "./build/examples/ypdf-objects doc/demo/sample.pdf"
+output_seconds = 0.9
+hold = 3.5
