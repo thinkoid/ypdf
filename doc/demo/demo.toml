@@ -1,4 +1,4 @@
-# The five-stage workflow session.  ./mkcast.py workflow.toml -o workflow.svg
+# The five-stage demo session.  ./mkcast.py demo.toml -o demo.svg
 #
 # One scratch file grown in five sittings, compiled and run after each.  An
 # `edit` step diffs `from` against `to` and types the difference in place, so

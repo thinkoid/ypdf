@@ -6,7 +6,8 @@ single looping CSS timeline. No JavaScript — GitHub serves the file through an
 `<img>`, where scripts never run and only CSS animation does.
 
 ```
-session.toml   what happens, in order
+demo.toml      what happens, in order
+steps/         the example at five points in its construction
 mkcast.py      runs the commands, lays out the screen, emits the timeline
 demo.svg       generated, committed
 sample.pdf     the document the demo parses
@@ -18,8 +19,11 @@ sample.pdf     the document the demo parses
 Regenerate after changing the example or the script:
 
 ```sh
-cd doc/demo && ./mkcast.py session.toml -o demo.svg
+cd doc/demo && ./mkcast.py demo.toml -o demo.svg
 ```
+
+It really compiles all five stages on the way through, so it takes about
+fifteen seconds.
 
 ## The stages
 
@@ -67,54 +71,22 @@ command that exits non-zero stops generation. So the animation cannot quietly
 drift away from the code: if `objects.cc` stops listing nine objects, the
 next regeneration says so instead of replaying a stale success.
 
-A step may separate what is *shown* from what is *run*:
-
-```toml
-cmd = "ninja -C build examples/ypdf-objects"
-run = "touch examples/objects.cc && ninja -C build examples/ypdf-objects"
-```
-
-The `touch` forces the compile the viewer came to see; without it ninja says
-"no work to do". This is the one place the file permits a difference between
-the two, and it is deliberately visible in the session rather than hidden in
-the generator.
-
-`workflow.toml` leans on the same split harder, and for a reason worth
-stating: the command it *shows* is the one a stranger would type,
+A step may separate what is *shown* from what is *run*, and `demo.toml` needs
+it once. The command it shows is the one a stranger would type,
 
 ```toml
 cmd = "c++ -std=c++20 objects.cc $(pkg-config --cflags --libs ypdf) -o objects"
 run = "doc/demo/steps/stage-cc.sh 03-enumerate.cc"
 ```
 
-and the wrapper it *runs* stages an install of ypdf and points `pkg-config`
-at it, because ypdf is not installed on the machine generating this. The
-compiler line inside the wrapper is the line on screen. `check.sh` is what
-keeps that claim honest — it compiles the same sources the same way against a
-pristine install and would fail if the shown command had gone stale.
+and the wrapper it runs stages an install of ypdf and points `pkg-config` at
+it, because ypdf is not installed on the machine generating this. The compiler
+line inside the wrapper is the line on screen. `check.sh` is what keeps that
+claim honest — it compiles the same sources the same way against a pristine
+install and would fail if the shown command had gone stale.
 
-## Two animations
-
-```
-workflow.svg   the README's: one scratch file grown in five sittings
-demo.svg       the finished example, paged through, compiled, run
-```
-
-`workflow.svg` is what the README shows. It grows one scratch file through the
-five `steps/` sources — typing each difference in place, compiling, running —
-so the listing on screen gains a column at a time. It runs about a minute and
-a half, which is long for a README image and worth it: it answers *how do I
-write this*, where the shorter one only answered *what does it print*.
-
-`demo.svg` is no longer on the page. It stays because it is the regression
-test for this generator — `session.toml` is the only session using the pager,
-and it has to regenerate byte for byte across any change here.
-
-Regenerate it the same way:
-
-```sh
-cd doc/demo && ./mkcast.py workflow.toml -o workflow.svg
-```
+This is the only place the format permits the two to differ, and it is
+deliberately visible in the session file rather than hidden in the generator.
 
 ## How the motion works
 
@@ -137,9 +109,11 @@ n being the character count — so characters arrive one cell at a time. The
 block cursor rides the same step count on its own transform, and retires when
 the step ends so two cursors never share a screen.
 
-**Scrolling.** The pager draws the whole file as one group under a clipped
-viewport and slides it up by `lines × line-height`, eased. This is why the
-scroll is cheap: one transform, not a frame per line.
+**Scrolling.** A file slides under a clipped viewport by
+`lines × line-height`, eased. This is why the scroll is cheap: one transform,
+not a frame per line. The `pager` step kind is built entirely from it — the
+session that used one has been retired, so nothing exercises it at the
+moment.
 
 **Editing.** An `edit` step names two of the `steps/` sources and diffs them;
 what the cursor types is the difference. See below — it is the one mechanism
@@ -198,7 +172,7 @@ screen, rather than the blank window an `opacity: 0` default would give.
 rasterizer can draw:
 
 ```sh
-./mkcast.py session.toml --still 6.0 -o /tmp/f.svg && rsvg-convert -o /tmp/f.png /tmp/f.svg
+./mkcast.py demo.toml --still 52 -o /tmp/f.svg && rsvg-convert -o /tmp/f.png /tmp/f.svg
 ```
 
 The timeline math is shared with the animated path, so a still is a faithful

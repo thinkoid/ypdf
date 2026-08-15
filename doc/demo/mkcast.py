@@ -2,16 +2,16 @@
 # Copyright 2026 Thinkoid, LLC
 """Turn a declarative session into an animated SVG terminal recording.
 
-The session (session.toml) names the steps: a file to scroll through a pager,
-commands to type at a prompt.  The commands are *actually run* here, and their
-real output is what lands in the SVG -- so the animation cannot quietly drift
-away from what the code does.  A command that fails stops the build.
+The session (demo.toml) names the steps: edits to type into a file, commands
+to run at a prompt.  The commands are *actually run* here, and their real
+output is what lands in the SVG -- so the animation cannot quietly drift away
+from what the code does.  A command that fails stops the build.
 
 The SVG is a single CSS timeline of `total` seconds, looping forever.  Nothing
 is a bitmap frame: text is text, motion is a transform, and the whole thing
 stays a few tens of kilobytes.  See ANIMATION.md for how the pieces fit.
 
-    ./mkcast.py session.toml -o demo.svg
+    ./mkcast.py demo.toml -o demo.svg
 """
 
 import argparse
@@ -866,7 +866,7 @@ y="{round(cast.bar / 2 + cast.fs * 0.32, 2)}" text-anchor="middle">\
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("session", help="session.toml")
+    ap.add_argument("session", help="demo.toml")
     ap.add_argument("-o", "--output", default="demo.svg")
     ap.add_argument(
         "--still", type=float, metavar="SECONDS",
