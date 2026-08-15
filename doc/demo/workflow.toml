@@ -1,0 +1,136 @@
+# The five-stage workflow session.  ./mkcast.py workflow.toml -o workflow.svg
+#
+# One scratch file grown in five sittings, compiled and run after each.  The
+# sources are doc/demo/steps/*.cc, and check.sh proves the last of them is the
+# shipped example.
+#
+# `cmd` is the command a stranger would type; `run` is what executes here.
+# The compile differs because ypdf is not installed on this machine -- the
+# stage-cc.sh wrapper stages an install and points pkg-config at it, but the
+# compiler line it runs is the one shown.
+
+[terminal]
+root = "../.."
+cols = 84
+rows = 22
+font_size = 15
+title = "ypdf — from an empty main to a listing, in five compiles"
+cwd_label = "work "
+prompt = "$ "
+typing_cps = 34
+loop_pause = 3.0
+
+# -- 1. does it even link ---------------------------------------------------
+
+[[step]]
+kind = "pager"
+file = "doc/demo/steps/01-link.cc"
+status = "objects.cc"
+lead = 0.6
+scroll_seconds = 0.5
+hold = 1.5
+
+[[step]]
+kind = "command"
+cmd = "c++ -std=c++20 objects.cc $(pkg-config --cflags --libs ypdf) -o objects"
+run = "doc/demo/steps/stage-cc.sh 01-link.cc"
+hold = 1.2
+
+[[step]]
+kind = "command"
+cmd = "./objects; echo $?"
+run = "build/demo-objects; echo $?"
+output_seconds = 0.3
+hold = 1.5
+
+# -- 2. map the file and load it --------------------------------------------
+
+[[step]]
+kind = "pager"
+file = "doc/demo/steps/02-load.cc"
+status = "objects.cc"
+lead = 0.6
+scroll_seconds = 2.5
+hold = 1.2
+
+[[step]]
+kind = "command"
+cmd = "c++ -std=c++20 objects.cc $(pkg-config --cflags --libs ypdf) -o objects"
+run = "doc/demo/steps/stage-cc.sh 02-load.cc"
+hold = 1.2
+
+[[step]]
+kind = "command"
+cmd = "./objects sample.pdf"
+run = "build/demo-objects doc/demo/sample.pdf"
+output_seconds = 0.3
+hold = 2.0
+
+# -- 3. walk the xrefs ------------------------------------------------------
+
+[[step]]
+kind = "pager"
+file = "doc/demo/steps/03-enumerate.cc"
+status = "objects.cc"
+lead = 0.6
+scroll_seconds = 7.0
+hold = 1.2
+
+[[step]]
+kind = "command"
+cmd = "c++ -std=c++20 objects.cc $(pkg-config --cflags --libs ypdf) -o objects"
+run = "doc/demo/steps/stage-cc.sh 03-enumerate.cc"
+hold = 1.2
+
+[[step]]
+kind = "command"
+cmd = "./objects sample.pdf"
+run = "build/demo-objects doc/demo/sample.pdf"
+output_seconds = 0.8
+hold = 2.0
+
+# -- 4. name the kinds ------------------------------------------------------
+
+[[step]]
+kind = "pager"
+file = "doc/demo/steps/04-kind.cc"
+status = "objects.cc"
+lead = 0.6
+scroll_seconds = 10.5
+hold = 1.2
+
+[[step]]
+kind = "command"
+cmd = "c++ -std=c++20 objects.cc $(pkg-config --cflags --libs ypdf) -o objects"
+run = "doc/demo/steps/stage-cc.sh 04-kind.cc"
+hold = 1.2
+
+[[step]]
+kind = "command"
+cmd = "./objects sample.pdf"
+run = "build/demo-objects doc/demo/sample.pdf"
+output_seconds = 0.8
+hold = 2.0
+
+# -- 5. streams, a tally, and it is the example ------------------------------
+
+[[step]]
+kind = "pager"
+file = "doc/demo/steps/05-objects.cc"
+status = "objects.cc"
+lead = 0.6
+scroll_seconds = 15.0
+hold = 1.5
+
+[[step]]
+kind = "command"
+cmd = "c++ -std=c++20 objects.cc $(pkg-config --cflags --libs ypdf) -o objects"
+run = "doc/demo/steps/stage-cc.sh 05-objects.cc"
+hold = 1.2
+
+[[step]]
+kind = "command"
+cmd = "./objects sample.pdf"
+run = "build/demo-objects doc/demo/sample.pdf"
+output_seconds = 0.9
+hold = 3.5

@@ -79,11 +79,45 @@ The `touch` forces the compile the viewer came to see; without it ninja says
 the two, and it is deliberately visible in the session rather than hidden in
 the generator.
 
+`workflow.toml` leans on the same split harder, and for a reason worth
+stating: the command it *shows* is the one a stranger would type,
+
+```toml
+cmd = "c++ -std=c++20 objects.cc $(pkg-config --cflags --libs ypdf) -o objects"
+run = "doc/demo/steps/stage-cc.sh 03-enumerate.cc"
+```
+
+and the wrapper it *runs* stages an install of ypdf and points `pkg-config`
+at it, because ypdf is not installed on the machine generating this. The
+compiler line inside the wrapper is the line on screen. `check.sh` is what
+keeps that claim honest — it compiles the same sources the same way against a
+pristine install and would fail if the shown command had gone stale.
+
+## Two animations
+
+```
+demo.svg       what you get: the finished example, compiled, run
+workflow.svg   how you get there: one scratch file, five sittings
+```
+
+`workflow.svg` is the longer of the two by design — a minute and a half — and
+belongs below the fold, not at the top of the README. It plays each of the
+five `steps/` sources through the pager, compiles it, runs it, so the listing
+on screen grows a column at a time.
+
+Regenerate it the same way:
+
+```sh
+cd doc/demo && ./mkcast.py workflow.toml -o workflow.svg
+```
+
 ## How the motion works
 
 Everything shares one clock: a loop of `total` seconds, where `total` is the
-sum of every step. A first pass measures the steps; a second emits the CSS,
-so every keyframe percentage is resolved against the final duration.
+sum of every step. No step's length depends on what a command printed, so
+`step_duration()` resolves the whole timeline arithmetically before anything
+is rendered — and every keyframe percentage lands against the final duration
+on the only pass there is.
 
 Three mechanisms cover the whole session:
 

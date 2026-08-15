@@ -128,8 +128,7 @@ class Cast:
         self.width = self.screen_w
         self.height = round(self.screen_h + self.bar, 2)
 
-        # A placeholder until the measuring pass has run; percentages emitted
-        # against it are discarded with the rest of that pass.
+        # Set from the session's step durations before anything is rendered.
         self.total = 1.0
 
         # --still bakes one instant instead of a timeline, so the result can be
@@ -258,6 +257,34 @@ class Cast:
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\r")
 
 
+def step_duration(step, cfg):
+    """How long a step occupies the timeline.
+
+    Every duration is arithmetic on the session file -- no step's length
+    depends on what a command printed -- so the whole timeline is known before
+    anything is rendered or run.  The render functions take their duration
+    from here rather than recomputing it.
+    """
+    kind = step.get("kind", "command")
+
+    if kind == "pager":
+        return (float(step.get("lead", 0.6))
+                + float(step.get("scroll_seconds", 7.0))
+                + float(step.get("hold", 1.0)))
+
+    if kind == "command":
+        cps = float(step.get("typing_cps", cfg.get("typing_cps", 24)))
+        return (len(step["cmd"]) / cps
+                + float(step.get("settle", 0.35))
+                + float(step.get("output_seconds", 0.0))
+                + float(step.get("hold", 1.0)))
+
+    if kind == "pause":
+        return float(step.get("seconds", 1.0))
+
+    sys.exit(f"mkcast: unknown step kind {kind!r}")
+
+
 def run_command(run, cwd, expect):
     proc = subprocess.run(
         run, cwd=cwd, shell=True, text=True,
@@ -279,10 +306,9 @@ def render_pager(cast, step, root, t0):
     lines = path.read_text().rstrip("\n").split("\n")
 
     scroll = float(step.get("scroll_seconds", 7.0))
-    hold = float(step.get("hold", 1.0))
     lead = float(step.get("lead", 0.6))
 
-    duration = lead + scroll + hold
+    duration = step_duration(step, {})
     view_rows = cast.rows - 1                    # last row is the status line
     over = max(0, len(lines) - view_rows)
 
@@ -352,7 +378,6 @@ def render_command(cast, step, root, t0, row, cfg, until):
     cps = float(step.get("typing_cps", cfg.get("typing_cps", 24)))
     settle = float(step.get("settle", 0.35))
     out_secs = float(step.get("output_seconds", 0.0))
-    hold = float(step.get("hold", 1.0))
 
     out = run_command(run, root, step.get("expect_status", 0))
     if "max_output_lines" in step:
@@ -362,7 +387,7 @@ def render_command(cast, step, root, t0, row, cfg, until):
             out = out[:keep] + [f"... {dropped} more line(s)"]
 
     type_secs = len(shown) / cps
-    duration = type_secs + settle + out_secs + hold
+    duration = step_duration(step, cfg)
 
     prompt = cfg.get("prompt", "$ ")
     cwd_label = cfg.get("cwd_label", "")
@@ -455,35 +480,43 @@ def build(session_path, out_path, still=None):
     cast = Cast(cfg)
     cast.still = still
 
-    # Two passes: the first only needs to know how long everything takes, so
-    # every percentage in the CSS can be resolved against the final total.
-    for attempt in range(2):
-        cast.css, cast.defs, cast.body, cast.seq = [], [], [], 0
+    steps = session.get("step", [])
 
-        t = 0.0
-        row = 0
+    starts, t = [], 0.0
+    for step in steps:
+        starts.append(t)
+        t += step_duration(step, cfg)
 
-        for step in session.get("step", []):
-            kind = step.get("kind", "command")
+    # Every percentage in the CSS resolves against this, so it has to be known
+    # before a single element is emitted -- which it is, since no duration
+    # depends on what a command printed.
+    cast.total = t + float(cfg.get("loop_pause", 2.0))
 
-            if kind == "pager":
-                t += render_pager(cast, step, root, t)
-                row = 0
-            elif kind == "command":
-                dt, used = render_command(
-                    cast, step, root, t, row, cfg, cast.total
-                )
-                t += dt
-                row += used
-            elif kind == "pause":
-                t += float(step.get("seconds", 1.0))
-            else:
-                sys.exit(f"mkcast: unknown step kind {kind!r}")
+    # A pager repaints the whole screen.  What a command leaves behind is
+    # scrollback and must survive its own step, but only until the next pager
+    # wipes it -- otherwise a five-stage session stacks every screen it ever
+    # drew on top of the last.
+    clears, nxt = [None] * len(steps), None
+    for i in range(len(steps) - 1, -1, -1):
+        clears[i] = nxt
+        if steps[i].get("kind", "command") == "pager":
+            nxt = starts[i]
 
-        t += float(cfg.get("loop_pause", 2.0))
+    row = 0
+    for i, step in enumerate(steps):
+        kind = step.get("kind", "command")
 
-        if attempt == 0:
-            cast.total = t
+        if kind == "pager":
+            render_pager(cast, step, root, starts[i])
+            row = 0
+        elif kind == "command":
+            _, used = render_command(
+                cast, step, root, starts[i], row, cfg,
+                cast.total if clears[i] is None else clears[i],
+            )
+            row += used
+        elif kind != "pause":
+            sys.exit(f"mkcast: unknown step kind {kind!r}")
 
     write_svg(cast, cfg, out_path)
     return cast
