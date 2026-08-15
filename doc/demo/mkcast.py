@@ -15,6 +15,7 @@ stays a few tens of kilobytes.  See ANIMATION.md for how the pieces fit.
 """
 
 import argparse
+import difflib
 import html
 import re
 import subprocess
@@ -134,6 +135,11 @@ class Cast:
         # --still bakes one instant instead of a timeline, so the result can be
         # checked with a plain SVG rasterizer -- no browser in the loop.
         self.still = None
+
+        # Where the editor's viewport was left.  It carries across steps: a
+        # file reopened at the top would read as a different file.
+        self.scroll_row = 0
+
         self.css = []
         self.defs = []
         self.body = []
@@ -215,6 +221,74 @@ class Cast:
         )
         return cid
 
+    def timeline_y(self, breaks, smooth=False):
+        """Animate translateY through [(time, y)]; returns (class, transform).
+
+        The static transform is the value the loop *ends* on, so a renderer
+        that ignores CSS animation shows the finished state rather than the
+        starting one -- the same bargain visible_between() makes.
+        """
+        attr = f' transform="translate(0,{round(breaks[-1][1], 2)})"'
+
+        if self.still is not None:
+            y = breaks[0][1]
+            for i, (t, v) in enumerate(breaks):
+                if t <= self.still:
+                    y = v
+                    continue
+                if smooth and i:
+                    ta, ya = breaks[i - 1]
+                    y = ya + (v - ya) * (self.still - ta) / max(t - ta, 1e-9)
+                break
+            return "", f' transform="translate(0,{round(y, 2)})"'
+
+        aid = self.uid("k")
+
+        # The first break holds from the start of the loop: the element is not
+        # on screen before its step, and an undefined initial value would let
+        # the renderer interpolate from nowhere.
+        frames = "".join(
+            f"{(0.0 if i == 0 else self.pct(t)):.3f}%"
+            f"{{transform:translateY({round(y, 2)}px)}}"
+            for i, (t, y) in enumerate(breaks)
+        )
+
+        self.css.append(
+            f".{aid}{{animation:{aid} {self.dur} "
+            f"{'ease-in-out' if smooth else 'step-end'} infinite}}"
+        )
+        self.css.append(f"@keyframes {aid}{{{frames}}}")
+
+        return aid, attr
+
+    def caret(self, row, nchars, t0, t1):
+        """A block cursor stepping across nchars of a line between t0 and t1."""
+        cid = self.uid("k")
+        vis = self.visible_between(t0, t1)
+
+        y = round(self.y_of(row) - self.lh * 0.78, 2)
+        rect = (
+            f'<rect class="cur" x="{self.x_of(0)}" y="{y}" '
+            f'width="{round(self.cw, 2)}" height="{round(self.lh * 0.92, 2)}"/>'
+        )
+
+        p = self.progress(t0, t1)
+        if p is not None:
+            dx = round(int(nchars * p) * self.cw, 2)
+            return f'<g class="{vis}" transform="translate({dx},0)">{rect}</g>'
+
+        dx = round(nchars * self.cw, 2)
+        a, b = self.pct(t0), self.pct(t1)
+
+        self.css.append(
+            f".{cid}{{animation:{cid} {self.dur} steps({max(nchars, 1)}) infinite}}"
+        )
+        self.css.append(
+            f"@keyframes {cid}{{0%,{a:.3f}%{{transform:translateX(0)}}"
+            f"{b:.3f}%,100%{{transform:translateX({dx}px)}}}}"
+        )
+        return f'<g class="{cid}"><g class="{vis}">{rect}</g></g>'
+
     def typing_clip(self, col, row, nchars, t0, t1):
         """clipPath id revealing nchars left-to-right between t0 and t1."""
         cid = self.uid("clip")
@@ -257,15 +331,89 @@ class Cast:
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\r")
 
 
-def step_duration(step, cfg):
+_PLANS = {}
+
+
+def edit_plan(step, cfg, root):
+    """Where the cursor goes, what it types and when -- derived from the diff.
+
+    Hunks are typed top-down by default, which is both the reading order and
+    the order the code needs: a declaration is typed before the line that uses
+    it.  Position is no argument either way -- every row here is a row in the
+    *finished* file, and what has not been typed yet is subtracted -- so the
+    order is free to be the one that reads best.
+    """
+    cps = float(step.get("typing_cps", cfg.get("typing_cps", 24)))
+    lead = float(step.get("lead", 0.8))
+    gap = float(step.get("gap", 0.5))
+    kill = float(step.get("kill", 0.25))
+    hold = float(step.get("hold", 1.2))
+    down = step.get("order", "top-down") != "bottom-up"
+
+    key = (step.get("from", ""), step["to"], cps, lead, gap, kill, hold, down)
+    if key in _PLANS:
+        return _PLANS[key]
+
+    def read(rel):
+        return (root / rel).read_text().rstrip("\n").split("\n")
+
+    lines = read(step["to"])
+    was = read(step["from"]) if step.get("from") else []
+
+    sm = difflib.SequenceMatcher(None, was, lines, autojunk=False)
+    hunks = [
+        {"pos": j1, "ins": lines[j1:j2], "dels": was[i1:i2]}
+        for tag, i1, i2, j1, j2 in sm.get_opcodes()
+        if tag != "equal"
+    ]
+
+    deltas = [len(h["ins"]) - len(h["dels"]) for h in hunks]
+
+    order = sorted(range(len(hunks)), key=lambda k: hunks[k]["pos"], reverse=not down)
+    rank = {k: nth for nth, k in enumerate(order)}
+
+    t = 0.0
+    for nth, k in enumerate(order):
+        h = hunks[k]
+
+        h["move"] = (t, t + (lead if nth == 0 else gap))
+        t = h["move"][1]
+
+        h["kill_at"] = t
+        if h["dels"]:
+            t += kill
+
+        h["lines_at"] = []
+        for line in h["ins"]:
+            # A blank line is still a keystroke; charge it a few characters so
+            # the newline is felt rather than skipped.
+            dt = max(len(line), 6) / cps
+            h["lines_at"].append((t, t + dt))
+            t += dt
+
+        # Whatever above this hunk is still untyped when the cursor arrives:
+        # the file is shorter by that much, and the hunk sits that much higher
+        # than its row in the finished file.
+        h["above"] = sum(deltas[m] for m in range(k) if rank[m] > nth)
+
+    plan = {"lines": lines, "hunks": hunks, "deltas": deltas,
+            "order": order, "duration": t + hold}
+    _PLANS[key] = plan
+    return plan
+
+
+def step_duration(step, cfg, root):
     """How long a step occupies the timeline.
 
-    Every duration is arithmetic on the session file -- no step's length
-    depends on what a command printed -- so the whole timeline is known before
-    anything is rendered or run.  The render functions take their duration
-    from here rather than recomputing it.
+    Every duration is arithmetic on the session file and the sources it names
+    -- no step's length depends on what a command *printed* -- so the whole
+    timeline is known before anything is rendered or run.  The render
+    functions take their duration from here rather than recomputing it.
     """
     kind = step.get("kind", "command")
+
+    if kind == "edit":
+        return edit_plan(step, cfg, root)["duration"]
 
     if kind == "pager":
         return (float(step.get("lead", 0.6))
@@ -308,7 +456,7 @@ def render_pager(cast, step, root, t0):
     scroll = float(step.get("scroll_seconds", 7.0))
     lead = float(step.get("lead", 0.6))
 
-    duration = step_duration(step, {})
+    duration = step_duration(step, {}, root)
     view_rows = cast.rows - 1                    # last row is the status line
     over = max(0, len(lines) - view_rows)
 
@@ -340,8 +488,21 @@ def render_pager(cast, step, root, t0):
             )
             inner = f'<g class="{aid}">{inner}</g>'
 
-    # A less status bar, reverse-video as the real thing draws it.
-    status = step.get("status", str(step["file"]))
+    cast.body.append(
+        viewport(cast, inner, step.get("status", str(step["file"])), t0,
+                 t0 + duration, gid)
+    )
+
+    return duration
+
+
+def viewport(cast, inner, status, t0, t1, gid):
+    """Text clipped to the screen area, with a status line under it.
+
+    Shared by the pager and the editor: both are a document seen through a
+    window, and the window has to be the same one or the two would disagree
+    about where the last row is.
+    """
     sy = round(cast.y_of(cast.rows - 1) - cast.lh * 0.78, 2)
     bar = (
         f'<rect x="0" y="{sy}" width="{cast.width}" '
@@ -349,17 +510,120 @@ def render_pager(cast, step, root, t0):
         + cast.text(0, cast.rows - 1, status, "st")
     )
 
-    vis = cast.visible_between(t0, t0 + duration)
+    vis = cast.visible_between(t0, t1)
     clip = cast.uid("clip")
     cast.defs.append(
         f'<clipPath id="{clip}"><rect x="0" y="{cast.bar}" '
-        f'width="{cast.width}" height="{round(view_rows * cast.lh + cast.pad, 2)}"/>'
+        f'width="{cast.width}" '
+        f'height="{round((cast.rows - 1) * cast.lh + cast.pad, 2)}"/>'
         f"</clipPath>"
     )
 
-    cast.body.append(
+    return (
         f'<g class="{vis}" id="{gid}">'
         f'<g clip-path="url(#{clip})">{inner}</g>{bar}</g>'
+    )
+
+
+def render_edit(cast, step, root, t0, cfg):
+    """A sitting at the editor: the file as it was, typed into what it becomes.
+
+    Three things move at once and each has its own transform: the viewport
+    scrolls to the hunk being worked on, a typing clip uncovers the line under
+    the cursor, and every line below an insertion slides down as each new one
+    lands.
+    """
+    plan = edit_plan(step, cfg, root)
+
+    lines, hunks, deltas = plan["lines"], plan["hunks"], plan["deltas"]
+    duration = plan["duration"]
+
+    view_rows = cast.rows - 1
+    n = len(hunks)
+
+    # -- the viewport, one stop per hunk, in the order they are typed
+    order = plan["order"]
+
+    tops = {}
+    for k, h in enumerate(hunks):
+        room = max(0, len(lines) - h["above"] - view_rows)
+        tops[k] = max(0, min(room, h["pos"] - h["above"] - view_rows // 3))
+
+    scroll = [(t0, -cast.scroll_row * cast.lh)]
+    for k in order:
+        m0, m1 = hunks[k]["move"]
+        scroll.append((t0 + m0, scroll[-1][1]))
+        scroll.append((t0 + m1, -tops[k] * cast.lh))
+
+    if order:
+        cast.scroll_row = tops[order[-1]]
+
+    scls, sattr = cast.timeline_y(scroll, smooth=True)
+
+    # -- the lines, grouped by which hunks lie above them
+    #
+    # Every line in a group shares the same set of insertions above it, so it
+    # shares the same displacement over time -- one transform for the run
+    # rather than one per line.
+    groups = []
+    for g in range(n + 1):
+        lo = 0 if g == 0 else hunks[g - 1]["pos"] + len(hunks[g - 1]["ins"])
+        hi = len(lines) if g == n else hunks[g]["pos"] + len(hunks[g]["ins"])
+
+        parts = []
+        for j in range(lo, hunks[g]["pos"] if g < n else hi):
+            parts.append(cast.spans(0, j, highlight(lines[j].replace("\t", "    "))))
+
+        if g < n:
+            h = hunks[g]
+
+            # What is being replaced sits where the new text will go, and
+            # leaves at the moment the cursor reaches it.
+            for q, line in enumerate(h["dels"]):
+                gone = cast.visible_between(t0, t0 + h["kill_at"])
+                parts.append(
+                    f'<g class="{gone}">'
+                    f'{cast.spans(0, h["pos"] + q, highlight(line))}</g>'
+                )
+
+            for q, (line, (ta, tb)) in enumerate(zip(h["ins"], h["lines_at"])):
+                row = h["pos"] + q
+                shown = cast.visible_between(t0 + ta, t0 + duration)
+                clip = cast.typing_clip(0, row, len(line), t0 + ta, t0 + tb)
+                parts.append(
+                    f'<g class="{shown}">'
+                    f'<g clip-path="url(#{clip})">'
+                    f"{cast.spans(0, row, highlight(line))}</g>"
+                    f'{cast.caret(row, len(line), t0 + ta, t0 + tb)}</g>'
+                )
+
+        # The displacement: everything above still to be typed, minus what has
+        # been deleted and not yet replaced.
+        y = sum(deltas[:g])
+        breaks = [(t0, -y * cast.lh)]
+
+        events = []
+        for m in range(g):
+            if hunks[m]["dels"]:
+                events.append((hunks[m]["kill_at"], len(hunks[m]["dels"])))
+
+            # The room opens when the line is *started*, not finished -- the
+            # newline comes before the text.  Charging it at the end leaves
+            # the line under the cursor sharing a row with the one below it.
+            events += [(ta, -1) for ta, _ in hunks[m]["lines_at"]]
+
+        for when, d in sorted(events):
+            y += d
+            breaks.append((t0 + when, -y * cast.lh))
+
+        gcls, gattr = cast.timeline_y(breaks)
+        groups.append(f'<g class="{gcls}"{gattr}>{"".join(parts)}</g>')
+
+    inner = f'<g class="{scls}"{sattr}>{"".join(groups)}</g>'
+
+    cast.body.append(
+        viewport(cast, inner, step.get("status", str(step["to"])), t0,
+                 t0 + duration, cast.uid("edit"))
     )
 
     return duration
@@ -387,7 +651,7 @@ def render_command(cast, step, root, t0, row, cfg, until):
             out = out[:keep] + [f"... {dropped} more line(s)"]
 
     type_secs = len(shown) / cps
-    duration = step_duration(step, cfg)
+    duration = step_duration(step, cfg, root)
 
     prompt = cfg.get("prompt", "$ ")
     cwd_label = cfg.get("cwd_label", "")
@@ -485,21 +749,21 @@ def build(session_path, out_path, still=None):
     starts, t = [], 0.0
     for step in steps:
         starts.append(t)
-        t += step_duration(step, cfg)
+        t += step_duration(step, cfg, root)
 
     # Every percentage in the CSS resolves against this, so it has to be known
     # before a single element is emitted -- which it is, since no duration
     # depends on what a command printed.
     cast.total = t + float(cfg.get("loop_pause", 2.0))
 
-    # A pager repaints the whole screen.  What a command leaves behind is
-    # scrollback and must survive its own step, but only until the next pager
-    # wipes it -- otherwise a five-stage session stacks every screen it ever
-    # drew on top of the last.
+    # A pager or an editor repaints the whole screen.  What a command leaves
+    # behind is scrollback and must survive its own step, but only until the
+    # next one wipes it -- otherwise a five-stage session stacks every screen
+    # it ever drew on top of the last.
     clears, nxt = [None] * len(steps), None
     for i in range(len(steps) - 1, -1, -1):
         clears[i] = nxt
-        if steps[i].get("kind", "command") == "pager":
+        if steps[i].get("kind", "command") in ("pager", "edit"):
             nxt = starts[i]
 
     row = 0
@@ -508,6 +772,9 @@ def build(session_path, out_path, still=None):
 
         if kind == "pager":
             render_pager(cast, step, root, starts[i])
+            row = 0
+        elif kind == "edit":
+            render_edit(cast, step, root, starts[i], cfg)
             row = 0
         elif kind == "command":
             _, used = render_command(

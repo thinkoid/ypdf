@@ -101,9 +101,9 @@ workflow.svg   how you get there: one scratch file, five sittings
 ```
 
 `workflow.svg` is the longer of the two by design — a minute and a half — and
-belongs below the fold, not at the top of the README. It plays each of the
-five `steps/` sources through the pager, compiles it, runs it, so the listing
-on screen grows a column at a time.
+belongs below the fold, not at the top of the README. It grows one scratch
+file through the five `steps/` sources — typing each difference in place,
+compiling, running — so the listing on screen gains a column at a time.
 
 Regenerate it the same way:
 
@@ -119,7 +119,7 @@ sum of every step. No step's length depends on what a command printed, so
 is rendered — and every keyframe percentage lands against the final duration
 on the only pass there is.
 
-Three mechanisms cover the whole session:
+Four mechanisms cover the whole session:
 
 **Appearing and disappearing.** A line that should be on screen during
 `[t0, t1)` gets a two-stop `@keyframes` at those percentages, run with
@@ -135,6 +135,35 @@ the step ends so two cursors never share a screen.
 **Scrolling.** The pager draws the whole file as one group under a clipped
 viewport and slides it up by `lines × line-height`, eased. This is why the
 scroll is cheap: one transform, not a frame per line.
+
+**Editing.** An `edit` step names two of the `steps/` sources and diffs them;
+what the cursor types is the difference. See below — it is the one mechanism
+with a real idea in it.
+
+## How an edit knows where to put things
+
+Every row an `edit` step draws is a row in the **finished** file, and what has
+not been typed yet is *subtracted* from it. That one decision is what keeps
+the rest simple.
+
+Lines are grouped by how many hunks lie above them, because every line in such
+a group is displaced by the same amount at every instant — so a run of forty
+untouched lines is one `<g>` with one transform, not forty. The displacement
+starts at the total the hunks above will insert and steps down to zero as they
+are typed. Room opens when a line is *started*, not finished: the newline
+comes before the text, and charging it at the end leaves the line under the
+cursor sharing a row with the one below it.
+
+Because positions are expressed in the finished file, the order hunks are
+typed in is free. It defaults to top-down, which is both the reading order and
+the order the code wants — a declaration typed before its use, a signature
+before the body that needs its arguments. `order = "bottom-up"` is there and
+gets it wrong on this material: it types a body that uses `argc` into a `main`
+that does not have it yet.
+
+A replaced line is drawn where its replacement will go and leaves when the
+cursor reaches it, so the pause between the two reads as an editor's
+kill-and-retype rather than a cut.
 
 ## Columns that cannot drift
 

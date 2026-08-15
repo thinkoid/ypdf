@@ -1,8 +1,9 @@
 # The five-stage workflow session.  ./mkcast.py workflow.toml -o workflow.svg
 #
-# One scratch file grown in five sittings, compiled and run after each.  The
-# sources are doc/demo/steps/*.cc, and check.sh proves the last of them is the
-# shipped example.
+# One scratch file grown in five sittings, compiled and run after each.  An
+# `edit` step diffs `from` against `to` and types the difference in place, so
+# the sources under steps/ are the script -- there is nothing here to keep in
+# agreement with them.  check.sh proves the last of them is the example.
 #
 # `cmd` is the command a stranger would type; `run` is what executes here.
 # The compile differs because ypdf is not installed on this machine -- the
@@ -14,7 +15,7 @@ root = "../.."
 cols = 84
 rows = 22
 font_size = 15
-title = "ypdf — from an empty main to a listing, in five compiles"
+title = "ypdf — from an empty main to a listing, in five sittings"
 cwd_label = "work "
 prompt = "$ "
 typing_cps = 34
@@ -23,12 +24,12 @@ loop_pause = 3.0
 # -- 1. does it even link ---------------------------------------------------
 
 [[step]]
-kind = "pager"
-file = "doc/demo/steps/01-link.cc"
+kind = "edit"
+to = "doc/demo/steps/01-link.cc"
 status = "objects.cc"
-lead = 0.6
-scroll_seconds = 0.5
-hold = 1.5
+typing_cps = 55
+lead = 0.7
+hold = 1.0
 
 [[step]]
 kind = "command"
@@ -46,11 +47,13 @@ hold = 1.5
 # -- 2. map the file and load it --------------------------------------------
 
 [[step]]
-kind = "pager"
-file = "doc/demo/steps/02-load.cc"
+kind = "edit"
+from = "doc/demo/steps/01-link.cc"
+to = "doc/demo/steps/02-load.cc"
 status = "objects.cc"
-lead = 0.6
-scroll_seconds = 2.5
+typing_cps = 70
+lead = 0.8
+gap = 0.6
 hold = 1.2
 
 [[step]]
@@ -69,11 +72,13 @@ hold = 2.0
 # -- 3. walk the xrefs ------------------------------------------------------
 
 [[step]]
-kind = "pager"
-file = "doc/demo/steps/03-enumerate.cc"
+kind = "edit"
+from = "doc/demo/steps/02-load.cc"
+to = "doc/demo/steps/03-enumerate.cc"
 status = "objects.cc"
-lead = 0.6
-scroll_seconds = 7.0
+typing_cps = 88
+lead = 0.8
+gap = 0.6
 hold = 1.2
 
 [[step]]
@@ -87,16 +92,18 @@ kind = "command"
 cmd = "./objects sample.pdf"
 run = "build/demo-objects doc/demo/sample.pdf"
 output_seconds = 0.8
-hold = 2.0
+hold = 2.2
 
 # -- 4. name the kinds ------------------------------------------------------
 
 [[step]]
-kind = "pager"
-file = "doc/demo/steps/04-kind.cc"
+kind = "edit"
+from = "doc/demo/steps/03-enumerate.cc"
+to = "doc/demo/steps/04-kind.cc"
 status = "objects.cc"
-lead = 0.6
-scroll_seconds = 10.5
+typing_cps = 105
+lead = 0.8
+gap = 0.7
 hold = 1.2
 
 [[step]]
@@ -110,17 +117,19 @@ kind = "command"
 cmd = "./objects sample.pdf"
 run = "build/demo-objects doc/demo/sample.pdf"
 output_seconds = 0.8
-hold = 2.0
+hold = 2.2
 
 # -- 5. streams, a tally, and it is the example ------------------------------
 
 [[step]]
-kind = "pager"
-file = "doc/demo/steps/05-objects.cc"
+kind = "edit"
+from = "doc/demo/steps/04-kind.cc"
+to = "doc/demo/steps/05-objects.cc"
 status = "objects.cc"
-lead = 0.6
-scroll_seconds = 15.0
-hold = 1.5
+typing_cps = 120
+lead = 0.8
+gap = 0.7
+hold = 1.4
 
 [[step]]
 kind = "command"
