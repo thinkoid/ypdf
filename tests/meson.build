@@ -16,6 +16,7 @@ templates = [
     'jpx_input_test',
     'lzw_input_test',
     'obj',
+    'pages',
     'ref',
     'runlength_input_test',
     'skip',

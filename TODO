@@ -424,19 +424,12 @@ no rendering, no decryption, no class hierarchy.
     =src/doc.cc= with single-hop fast path and cycle detection.  Covered by
     =resolve_and_resolve_stream= in =tests/doc.cc=.
 
-- [ ] Rung 3c: Page-tree walker (=include/ypdf/model/pages.hh=).
-  - Add plain-value =model::page_t= (page =ref_t=, page dict, effective
-    inherited =/MediaBox=, =/CropBox=, =/Resources=, =/Rotate=) and
-    =model::pages(doc_t &) -> std::vector<page_t>= walking =/Root= -> =/Pages=
-    -> =/Kids= with a visited-node cycle guard.
-  - Add =model::contents(doc_t &, const page_t &) -> std::optional<std::string>=
-    to decode and concatenate a page's =/Contents= (single stream ref or array
-    of stream refs, separated by =\n= per 7.7.3.3).
-  - Install header in =include/meson.build= and add =src/pages.cc= to
-    =src/meson.build=.
-  - Check: new =tests/pages.cc= (flat tree, nested tree, inheritance and child
-    override, cyclic =/Kids=, single + multi-stream =/Contents=) +
-    =meson test -C build=.
+- [X] Rung 3c: Page-tree walker (=include/ypdf/model/pages.hh=).
+  - DONE: added =model::rect_t=, =model::page_t=, =model::pages()=, and
+    =model::contents()= (=include/ypdf/model/pages.hh=, =src/pages.cc=) with
+    visited-node cycle detection, inheritable =/MediaBox=/=/CropBox=/=/Resources=/
+    =/Rotate= propagation, and single/array =/Contents= decoding.  Covered by
+    =tests/pages.cc=.
 
 - [ ] Rung 3d: Layer 3 oracle (page-tree cross-check against =xpdf=).
   - Add =tools/page-dump.cc= (=ypdf-page-dump=) emitting a canonical per-page
