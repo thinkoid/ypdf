@@ -24,6 +24,38 @@ dict_t::const_iterator find(const dict_t &dict, const char *k)
     return it;
 }
 
+dict_t::iterator find(dict_t &dict, const name_t &k)
+{
+    return find(dict, k.c_str());
+}
+
+dict_t::const_iterator find(const dict_t &dict, const name_t &k)
+{
+    return find(dict, k.c_str());
+}
+
+obj_t *lookup(dict_t &dict, const char *k)
+{
+    const auto it = find(dict, k);
+    return it != dict.end() ? &std::get< 1 >(*it) : nullptr;
+}
+
+const obj_t *lookup(const dict_t &dict, const char *k)
+{
+    const auto it = find(dict, k);
+    return it != dict.end() ? &std::get< 1 >(*it) : nullptr;
+}
+
+obj_t *lookup(dict_t &dict, const name_t &k)
+{
+    return lookup(dict, k.c_str());
+}
+
+const obj_t *lookup(const dict_t &dict, const name_t &k)
+{
+    return lookup(dict, k.c_str());
+}
+
 bool has(const dict_t &dict, const char *s)
 {
     return dict.end() != find(dict, s);

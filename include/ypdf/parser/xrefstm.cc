@@ -32,20 +32,20 @@ struct bad_xref_stream
 inline auto xrefstm_W(const ast::dict_t &dict) -> std::tuple< int, int, int >
 {
     // /W is required: three non-negative integer field widths.
-    if (!ast::has(dict, "/W") || !ast::is< ast::array_t >(ast::at(dict, "/W")))
+    const auto *w = ast::get_if< ast::array_t >(dict, "/W");
+    if (!w)
         throw bad_xref_stream{ "xref stream /W must be an array" };
 
-    const auto &w = ast::as< ast::array_t >(ast::at(dict, "/W"));
-
-    if (w.size() < 3)
+    if (w->size() < 3)
         throw bad_xref_stream{ "xref stream /W needs three field widths" };
 
-    if (!ast::is< int >(w[0]) || !ast::is< int >(w[1]) || !ast::is< int >(w[2]))
+    const int *ap = ast::get_if< int >((*w)[0]);
+    const int *bp = ast::get_if< int >((*w)[1]);
+    const int *cp = ast::get_if< int >((*w)[2]);
+    if (!ap || !bp || !cp)
         throw bad_xref_stream{ "xref stream /W entries must be integers" };
 
-    const int a = ast::as< int >(w[0]);
-    const int b = ast::as< int >(w[1]);
-    const int c = ast::as< int >(w[2]);
+    const int a = *ap, b = *bp, c = *cp;
 
     // Widths are signed in the AST; reject negatives (which would defeat the
     // countdown in xrefstm_get) and absurd widths (overflow on shift).
@@ -58,32 +58,30 @@ inline auto xrefstm_W(const ast::dict_t &dict) -> std::tuple< int, int, int >
 inline auto xrefstm_Index(const ast::dict_t &dict, size_t default_size)
     -> std::vector< std::tuple< int, int > >
 {
-    if (!ast::has(dict, "/Index"))
+    const ast::obj_t *idx_obj = ast::lookup(dict, "/Index");
+    if (!idx_obj)
         return { { 0, int(default_size) } };
 
-    if (!ast::is< ast::array_t >(ast::at(dict, "/Index")) ||
-        ast::as< ast::array_t >(ast::at(dict, "/Index")).size() % 2)
+    const auto *arr = ast::get_if< ast::array_t >(*idx_obj);
+    if (!arr || arr->size() % 2)
         throw bad_xref_stream{ "xref stream /Index must be an array of pairs" };
 
-    const auto &arr = ast::as< ast::array_t >(ast::at(dict, "/Index"));
-
     std::vector< std::tuple< int, int > > index;
-    index.reserve(arr.size() / 2);
+    index.reserve(arr->size() / 2);
 
     // Each subsection is (first-object-number, count); both must be >= 0.  A
     // negative count would make the entry loop run until signed overflow, and a
     // negative start would synthesise negative object numbers.
-    for (size_t i = 0; i < arr.size(); i += 2) {
-        if (!ast::is< int >(arr[i]) || !ast::is< int >(arr[i + 1]))
+    for (size_t i = 0; i < arr->size(); i += 2) {
+        const int *sp = ast::get_if< int >((*arr)[i]);
+        const int *lp = ast::get_if< int >((*arr)[i + 1]);
+        if (!sp || !lp)
             throw bad_xref_stream{ "xref stream /Index entries must be integers" };
 
-        const int start = ast::as< int >(arr[i]);
-        const int len = ast::as< int >(arr[i + 1]);
-
-        if (start < 0 || len < 0)
+        if (*sp < 0 || *lp < 0)
             throw bad_xref_stream{ "xref stream /Index has a negative value" };
 
-        index.emplace_back(start, len);
+        index.emplace_back(*sp, *lp);
     }
 
     return index;
@@ -164,15 +162,15 @@ inline auto xrefstm_xrefs(const ast::dict_t &dict, const ast::stream_t &stream)
 
     // /Type /XRef and a positive /Size are required by the spec; these are
     // properties of untrusted input, so reject rather than assert.
-    if (!ast::has(dict, "/Type") || !ast::is< ast::name_t >(ast::at(dict, "/Type")) ||
-        as< ast::name_t >(ast::at(dict, "/Type")) != "/XRef")
+    if (const auto *type = ast::get_if< ast::name_t >(dict, "/Type");
+        !type || *type != "/XRef")
         throw bad_xref_stream{ "xref stream missing /Type /XRef" };
 
-    if (!ast::has(dict, "/Size") || !ast::is< int >(ast::at(dict, "/Size")) ||
-        as< int >(ast::at(dict, "/Size")) <= 0)
+    const int *sizep = ast::get_if< int >(dict, "/Size");
+    if (!sizep || *sizep <= 0)
         throw bad_xref_stream{ "xref stream needs a positive /Size" };
 
-    const int size = as< int >(ast::at(dict, "/Size"));
+    const int size = *sizep;
 
     const auto [a, b, c] = xrefstm_W(dict);
     const auto index = xrefstm_Index(dict, size);
@@ -234,11 +232,11 @@ bool xrefstm(Iterator first, Iterator &iter, Iterator last,
 
     iter = last; // default: no more sections
 
-    if (ast::has(dict, "/Prev") && ast::is< int >(ast::at(dict, "/Prev"))) {
+    if (const int *prev = ast::get_if< int >(dict, "/Prev")) {
         // Seek in off_t and bounds-check first: a negative or out-of-range
         // /Prev must not move the iterator outside [first, last] (UB).  An
         // out-of-range /Prev simply ends the chain.
-        const off_t off = as< int >(ast::at(dict, "/Prev"));
+        const off_t off = *prev;
 
         if (0 <= off && off <= std::distance(first, last))
             std::advance((iter = first), off);

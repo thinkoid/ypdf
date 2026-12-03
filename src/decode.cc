@@ -36,24 +36,13 @@ namespace {
 
 namespace io = boost::iostreams;
 
-// A typed view of an object that may hold something else: &value if <o> holds
-// a T, null otherwise.
-template< typename T >
-const T *
-maybe_as(const ast::obj_t &o)
-{
-    return ast::is< T >(o) ? &ast::as< T >(o) : nullptr;
-}
-
 // The first of <a>, <b> present in <d>; null when neither is.
 const ast::obj_t *
 find2(const ast::dict_t &d, const char *a, const char *b)
 {
-    if (ast::has(d, a))
-        return &ast::at(d, a);
-    if (ast::has(d, b))
-        return &ast::at(d, b);
-    return nullptr;
+    if (const auto *v = ast::lookup(d, a))
+        return v;
+    return ast::lookup(d, b);
 }
 
 // Collapse a possibly-indirect value to a concrete object: a resolvable ref
@@ -61,7 +50,7 @@ find2(const ast::dict_t &d, const char *a, const char *b)
 ast::obj_t
 resolve_value(const ast::obj_t &o, const resolve_fn &resolve)
 {
-    if (const auto *r = maybe_as< ast::ref_t >(o)) {
+    if (const auto *r = ast::get_if< ast::ref_t >(o)) {
         if (resolve)
             if (const ast::iobj_t *io = resolve(*r); io && !io->body.empty())
                 return io->body[0];
@@ -78,9 +67,8 @@ template< typename T >
 T
 param(const ast::dict_t &d, const char *key, T def)
 {
-    if (ast::has(d, key))
-        if (const T *p = maybe_as< T >(ast::at(d, key)))
-            return *p;
+    if (const T *p = ast::get_if< T >(d, key))
+        return *p;
 
     return def;
 }
@@ -105,19 +93,19 @@ filter_names(const ast::dict_t &dict, const resolve_fn &resolve)
 
     const ast::obj_t v = resolve_value(*f, resolve);
 
-    if (const auto *n = maybe_as< ast::name_t >(v)) {
+    if (const auto *n = ast::get_if< ast::name_t >(v)) {
         names.push_back(*n);
         return names;
     }
 
-    const auto *a = maybe_as< ast::array_t >(v);
+    const auto *a = ast::get_if< ast::array_t >(v);
     if (!a)
         return {};
 
     for (const auto &x : *a) {
         const ast::obj_t r = resolve_value(x, resolve);
 
-        const auto *n = maybe_as< ast::name_t >(r);
+        const auto *n = ast::get_if< ast::name_t >(r);
         if (!n)
             return {};
 
@@ -137,7 +125,7 @@ filter_parms(const ast::dict_t &dict, std::size_t n, const resolve_fn &resolve)
     if (const ast::obj_t *p = find2(dict, "/DecodeParms", "/DP")) {
         const ast::obj_t v = resolve_value(*p, resolve);
 
-        if (const auto *a = maybe_as< ast::array_t >(v))
+        if (const auto *a = ast::get_if< ast::array_t >(v))
             for (const auto &x : *a)
                 parms.push_back(resolve_value(x, resolve));
         else
@@ -167,23 +155,24 @@ resolve_values(const ast::dict_t &d, const resolve_fn &resolve)
 std::string
 jbig2_globals(const ast::dict_t &pd, const resolve_fn &resolve)
 {
-    if (!ast::has(pd, "/JBIG2Globals") || !resolve)
+    if (!resolve)
         return {};
 
-    const auto *r = maybe_as< ast::ref_t >(ast::at(pd, "/JBIG2Globals"));
+    const auto *r = ast::get_if< ast::ref_t >(pd, "/JBIG2Globals");
     if (!r)
         return {};
 
     const ast::iobj_t *io = resolve(*r);
-    if (!io || io->body.size() != 2 || !ast::is< ast::dict_t >(io->body[0]) ||
-        !ast::is< ast::stream_t >(io->body[1]))
+    if (!io || io->body.size() != 2)
         return {};
 
-    const auto &gd = ast::as< ast::dict_t >(io->body[0]);
-    const auto &gs = ast::as< ast::stream_t >(io->body[1]);
+    const auto *gd = ast::get_if< ast::dict_t >(io->body[0]);
+    const auto *gs = ast::get_if< ast::stream_t >(io->body[1]);
+    if (!gd || !gs)
+        return {};
 
-    std::string raw(gs.begin(), gs.end());
-    return decode(gd, raw, resolve).value_or(std::move(raw));
+    std::string raw(gs->begin(), gs->end());
+    return decode(*gd, raw, resolve).value_or(std::move(raw));
 }
 
 // The CCITTFax row-count fallback reads the image dict's /Height (or /H).
@@ -191,9 +180,9 @@ int
 ccitt_height(const ast::dict_t &dict, const resolve_fn &resolve)
 {
     for (const char *key : { "/Height", "/H" })
-        if (ast::has(dict, key)) {
-            const ast::obj_t v = resolve_value(ast::at(dict, key), resolve);
-            if (const int *p = maybe_as< int >(v))
+        if (const auto *raw = ast::lookup(dict, key)) {
+            const ast::obj_t v = resolve_value(*raw, resolve);
+            if (const int *p = ast::get_if< int >(v))
                 return *p;
         }
 
@@ -320,7 +309,7 @@ make_filter_chain(const ast::dict_t &dict, const resolve_fn &resolve)
     for (std::size_t i = 0; i < names->size(); ++i) {
         link_t link{ (*names)[i], {}, {} };
 
-        if (const auto *pd = maybe_as< ast::dict_t >(parms[i])) {
+        if (const auto *pd = ast::get_if< ast::dict_t >(parms[i])) {
             link.parms = resolve_values(*pd, resolve);
 
             if (link.name == "/JBIG2Decode")

@@ -109,4 +109,33 @@ BOOST_DATA_TEST_CASE(double_, data::make (double_dataset), s, n, success, valid)
     }
 }
 
+BOOST_AUTO_TEST_CASE(get_if_and_lookup)
+{
+    ast::dict_t d;
+    d.emplace_back("/Count", ast::obj_t(7));
+    d.emplace_back("/Type", ast::obj_t(ast::name_t("/Pages")));
+
+    BOOST_TEST(ast::lookup(d, "/Missing") == nullptr);
+    BOOST_REQUIRE(ast::lookup(d, "/Count") != nullptr);
+
+    const int *count = ast::get_if< int >(d, "/Count");
+    BOOST_REQUIRE(count != nullptr);
+    BOOST_TEST(*count == 7);
+
+    // Wrong alternative type -> nullptr, not bad_get.
+    BOOST_TEST(ast::get_if< double >(d, "/Count") == nullptr);
+    BOOST_TEST(ast::get_if< int >(d, "/Missing") == nullptr);
+
+    const ast::name_t key("/Type");
+    const auto *type = ast::get_if< ast::name_t >(d, key);
+    BOOST_REQUIRE(type != nullptr);
+    BOOST_TEST(*type == "/Pages");
+
+    // Mutable overload allows in-place update.
+    int *mcount = ast::get_if< int >(d, "/Count");
+    BOOST_REQUIRE(mcount != nullptr);
+    *mcount = 9;
+    BOOST_TEST(*ast::get_if< int >(d, "/Count") == 9);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

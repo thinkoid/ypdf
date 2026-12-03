@@ -19,6 +19,15 @@ using dict_t = std::vector< std::tuple< name_t, obj_t > >;
 dict_t::iterator       find(dict_t &, const char *);
 dict_t::const_iterator find(const dict_t &, const char *);
 
+dict_t::iterator       find(dict_t &, const name_t &);
+dict_t::const_iterator find(const dict_t &, const name_t &);
+
+obj_t *      lookup(dict_t &, const char *);
+const obj_t *lookup(const dict_t &, const char *);
+
+obj_t *      lookup(dict_t &, const name_t &);
+const obj_t *lookup(const dict_t &, const name_t &);
+
 bool has(const dict_t &, const char *);
 bool has(const dict_t &, const name_t &);
 

@@ -24,11 +24,11 @@ bool xreftbl(Iterator first, Iterator &iter, Iterator last,
     {
         iter = last; // default: no more sections
 
-        if (ast::has(trailer_, "/Prev") && ast::is< int >(ast::at(trailer_, "/Prev"))) {
+        if (const int *prev = ast::get_if< int >(trailer_, "/Prev")) {
             // Seek in off_t and bounds-check first: a negative or out-of-range
             // /Prev must not move the iterator outside [first, last] (UB).  An
             // out-of-range /Prev simply ends the chain.
-            const off_t off = as< int >(ast::at(trailer_, "/Prev"));
+            const off_t off = *prev;
 
             if (0 <= off && off <= std::distance(first, last))
                 std::advance((iter = first), off);

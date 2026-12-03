@@ -39,12 +39,11 @@ find(const doc_t &doc, int num)
 bool
 has_indirect_length(const ast::iobj_t &o)
 {
-    if (o.body.size() != 2 || !ast::is< ast::dict_t >(o.body[0]) ||
-        !ast::is< ast::stream_t >(o.body[1]))
+    if (o.body.size() != 2 || !ast::is< ast::stream_t >(o.body[1]))
         return false;
 
-    const auto &d = ast::as< ast::dict_t >(o.body[0]);
-    return ast::has(d, "/Length") && ast::is< ast::ref_t >(ast::at(d, "/Length"));
+    const auto *d = ast::get_if< ast::dict_t >(o.body[0]);
+    return d && ast::get_if< ast::ref_t >(*d, "/Length") != nullptr;
 }
 
 // Resolve an indirect /Length to a byte count.  The length object is a plain
@@ -54,11 +53,9 @@ resolve_length(doc_t &doc, const ast::ref_t &ref)
 {
     const ast::iobj_t &len = fetch(doc, ref);
 
-    if (len.body.size() == 1 && ast::is< int >(len.body[0])) {
-        const int n = ast::as< int >(len.body[0]);
-        if (n >= 0)
-            return std::size_t(n);
-    }
+    if (len.body.size() == 1)
+        if (const int *n = ast::get_if< int >(len.body[0]); n && *n >= 0)
+            return std::size_t(*n);
 
     return {};
 }
@@ -94,15 +91,18 @@ frame_indirect(doc_t &doc, const ast::basic_xref_t &x)
     parser::trivia(first, it, last);
 
     ast::obj_t d;
-    if (!parser::obj(first, it, last, d, err) || !ast::is< ast::dict_t >(d))
+    if (!parser::obj(first, it, last, d, err))
         return {};
 
-    const auto &dict = ast::as< ast::dict_t >(d);
-    if (!ast::has(dict, "/Length") || !ast::is< ast::ref_t >(ast::at(dict, "/Length")))
+    const auto *dict = ast::get_if< ast::dict_t >(d);
+    if (!dict)
         return {};
 
-    const auto len =
-        resolve_length(doc, ast::as< ast::ref_t >(ast::at(dict, "/Length")));
+    const auto *len_ref = ast::get_if< ast::ref_t >(*dict, "/Length");
+    if (!len_ref)
+        return {};
+
+    const auto len = resolve_length(doc, *len_ref);
     if (!len)
         return {};
 
@@ -191,23 +191,23 @@ load_objstm(doc_t &doc, int num)
     const ast::iobj_t &container = fetch(doc, *cx);
 
     const auto &body = container.body;
-    if (body.size() < 2 || !ast::is< ast::dict_t >(body[0]) ||
-        !ast::is< ast::stream_t >(body[1]))
+    if (body.size() < 2)
         return slot;
 
-    const auto &dict = ast::as< ast::dict_t >(body[0]);
-    const auto &raw = ast::as< ast::stream_t >(body[1]);
-
-    if (!ast::has(dict, "/N") || !ast::has(dict, "/First") ||
-        !ast::is< int >(ast::at(dict, "/N")) || !ast::is< int >(ast::at(dict, "/First")))
+    const auto *dict = ast::get_if< ast::dict_t >(body[0]);
+    const auto *raw = ast::get_if< ast::stream_t >(body[1]);
+    if (!dict || !raw)
         return slot;
 
-    const int N = ast::as< int >(ast::at(dict, "/N"));
-    const int first_off = ast::as< int >(ast::at(dict, "/First"));
-    if (N < 0 || first_off < 0)
+    const int *Np = ast::get_if< int >(*dict, "/N");
+    const int *Fp = ast::get_if< int >(*dict, "/First");
+    if (!Np || !Fp || *Np < 0 || *Fp < 0)
         return slot;
 
-    std::string decoded = inflate(doc, dict, raw);
+    const int N = *Np;
+    const int first_off = *Fp;
+
+    std::string decoded = inflate(doc, *dict, *raw);
     if (std::size_t(first_off) > decoded.size())
         return slot;
 
@@ -355,12 +355,11 @@ scan(const char *first, const char *last)
 
         // Incremental updates append, so the last catalog swept is the newest
         // -- the same newest-wins policy the entries and trailers follow.
-        if (!o.body.empty() && ast::is< ast::dict_t >(o.body[0])) {
-            const auto &d = ast::as< ast::dict_t >(o.body[0]);
-            if (ast::has(d, "/Type") &&
-                ast::is< ast::name_t >(ast::at(d, "/Type")) &&
-                ast::as< ast::name_t >(ast::at(d, "/Type")) == "/Catalog")
-                catalog = o.xref.ref();
+        if (!o.body.empty()) {
+            if (const auto *d = ast::get_if< ast::dict_t >(o.body[0]))
+                if (const auto *t = ast::get_if< ast::name_t >(*d, "/Type");
+                    t && *t == "/Catalog")
+                    catalog = o.xref.ref();
         }
     }
 

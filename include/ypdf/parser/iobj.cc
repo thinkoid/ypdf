@@ -21,11 +21,8 @@ namespace detail {
 // linear sweep can honour (an indirect ref needs the xref model).
 inline std::optional< std::size_t > length_of(const ast::dict_t &dict)
 {
-    if (ast::has(dict, "/Length") && ast::is< int >(ast::at(dict, "/Length"))) {
-        const int n = ast::as< int >(ast::at(dict, "/Length"));
-        if (n >= 0)
-            return std::size_t(n);
-    }
+    if (const int *n = ast::get_if< int >(dict, "/Length"); n && *n >= 0)
+        return std::size_t(*n);
     return std::nullopt;
 }
 

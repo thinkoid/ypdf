@@ -46,6 +46,40 @@ template< typename T > inline bool is(const obj_t &arg)
     return typeid(value_type) == arg.type();
 }
 
+template< typename T > inline T *get_if(obj_t &arg)
+{
+    return boost::get< T >(&arg);
+}
+
+template< typename T > inline const T *get_if(const obj_t &arg)
+{
+    return boost::get< T >(&arg);
+}
+
+template< typename T > inline T *get_if(dict_t &d, const char *k)
+{
+    if (obj_t *v = lookup(d, k))
+        return get_if< T >(*v);
+    return nullptr;
+}
+
+template< typename T > inline const T *get_if(const dict_t &d, const char *k)
+{
+    if (const obj_t *v = lookup(d, k))
+        return get_if< T >(*v);
+    return nullptr;
+}
+
+template< typename T > inline T *get_if(dict_t &d, const name_t &k)
+{
+    return get_if< T >(d, k.c_str());
+}
+
+template< typename T > inline const T *get_if(const dict_t &d, const name_t &k)
+{
+    return get_if< T >(d, k.c_str());
+}
+
 } // namespace ypdf::parser::ast
 
 #endif // YPDF_PARSER_AST_OBJ_HH
