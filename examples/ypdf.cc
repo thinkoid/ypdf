@@ -11,16 +11,13 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <ranges>
 
 #include <boost/iostreams/concepts.hpp>
 #include <boost/iostreams/filtering_stream.hpp>
 #include <boost/iostreams/device/array.hpp>
 #include <boost/iostreams/device/mapped_file.hpp>
 namespace io = ::boost::iostreams;
-
-#include <range/v3/view/filter.hpp>
-#include <range/v3/view/transform.hpp>
-using namespace ranges;
 
 namespace ast = ypdf::parser::ast;
 
@@ -142,7 +139,7 @@ print(const options_t &opts, ypdf::model::doc_t &doc,
     std::cout << x.xref;
 
     const auto &body = x.body;
-    ASSERT(body.size());
+    YPDF_ASSERT(body.size());
 
     if (!ast::is< ast::dict_t >(body[0])) {
         // A plain value body (array, number, ...) -- no stream can follow.
@@ -161,7 +158,7 @@ print(const options_t &opts, ypdf::model::doc_t &doc,
             : make_identity_istream(stream);
 
         for (int c; EOF != (c = in->get()); ) {
-            ASSERT(0 <= c && c <= 256);
+            YPDF_ASSERT(0 <= c && c <= 256);
             out.put(char(c));
         }
 
@@ -238,10 +235,10 @@ static void run_with(const options_t &opts)
     auto out = make_filtering_ostream(opts);
 
     auto xs = doc.xrefs
-        | views::filter(in_use)
-        | views::filter(by_ref(opts))
-        | views::transform(resolve)
-        | views::filter(by_type(opts));
+        | std::views::filter(in_use)
+        | std::views::filter(by_ref(opts))
+        | std::views::transform(resolve)
+        | std::views::filter(by_type(opts));
 
     for (const auto &x : xs)
         print(opts, doc, *out, x);

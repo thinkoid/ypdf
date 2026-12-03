@@ -12,12 +12,6 @@
 
 #include <exception>
 
-#include <range/v3/algorithm/copy.hpp>
-#include <range/v3/iterator/insert_iterators.hpp>
-#include <range/v3/range/conversion.hpp>
-#include <range/v3/view/chunk.hpp>
-#include <range/v3/view/transform.hpp>
-
 #include <boost/iostreams/concepts.hpp>
 #include <boost/iostreams/stream.hpp>
 #include <boost/iostreams/filter/zlib.hpp>
@@ -35,48 +29,9 @@ struct bad_xref_stream
     const char *what;
 };
 
-template< typename Rng, size_t... I >
-auto to_tuple_fn(Rng &&rng, std::index_sequence< I... >)
-{
-    return std::make_tuple(rng[I]...);
-}
-
-template< typename T, size_t N > struct homogenous_tuple_t
-{
-    template< typename = std::make_index_sequence< N > > struct impl;
-
-    template< size_t... Is > struct impl< std::index_sequence< Is... > >
-    {
-        template< size_t > using wrap = T;
-        using type = std::tuple< wrap< Is >... >;
-    };
-
-public:
-    using type = typename impl<>::type;
-};
-
-template< typename T, size_t N > inline auto to_tuple_array(const ast::obj_t &obj)
-{
-    using namespace ranges;
-
-    using tuple_type = typename homogenous_tuple_t< T, N >::type;
-    using result_type = std::vector< tuple_type >;
-
-    auto to_type = [](const auto &x) { return ast::as< T >(x); };
-
-    auto to_tuple = [](const auto &rng) -> tuple_type {
-        return to_tuple_fn(rng, std::make_index_sequence< N >{});
-    };
-
-    const auto rng = as< ast::array_t >(obj) | views::transform(to_type) |
-                     views::chunk(N) | views::transform(to_tuple);
-
-    return rng | to< result_type >();
-}
-
 inline auto xrefstm_W(const ast::dict_t &dict) -> std::tuple< int, int, int >
 {
-    // /W is required: exactly three non-negative field widths.
+    // /W is required: three non-negative integer field widths.
     if (!ast::has(dict, "/W") || !ast::is< ast::array_t >(ast::at(dict, "/W")))
         throw bad_xref_stream{ "xref stream /W must be an array" };
 
@@ -85,7 +40,12 @@ inline auto xrefstm_W(const ast::dict_t &dict) -> std::tuple< int, int, int >
     if (w.size() < 3)
         throw bad_xref_stream{ "xref stream /W needs three field widths" };
 
-    const auto [a, b, c] = to_tuple_array< int, 3 >(ast::at(dict, "/W")).front();
+    if (!ast::is< int >(w[0]) || !ast::is< int >(w[1]) || !ast::is< int >(w[2]))
+        throw bad_xref_stream{ "xref stream /W entries must be integers" };
+
+    const int a = ast::as< int >(w[0]);
+    const int b = ast::as< int >(w[1]);
+    const int c = ast::as< int >(w[2]);
 
     // Widths are signed in the AST; reject negatives (which would defeat the
     // countdown in xrefstm_get) and absurd widths (overflow on shift).
@@ -105,14 +65,26 @@ inline auto xrefstm_Index(const ast::dict_t &dict, size_t default_size)
         ast::as< ast::array_t >(ast::at(dict, "/Index")).size() % 2)
         throw bad_xref_stream{ "xref stream /Index must be an array of pairs" };
 
-    auto index = to_tuple_array< int, 2 >(ast::at(dict, "/Index"));
+    const auto &arr = ast::as< ast::array_t >(ast::at(dict, "/Index"));
+
+    std::vector< std::tuple< int, int > > index;
+    index.reserve(arr.size() / 2);
 
     // Each subsection is (first-object-number, count); both must be >= 0.  A
     // negative count would make the entry loop run until signed overflow, and a
     // negative start would synthesise negative object numbers.
-    for (const auto &[start, len] : index)
+    for (size_t i = 0; i < arr.size(); i += 2) {
+        if (!ast::is< int >(arr[i]) || !ast::is< int >(arr[i + 1]))
+            throw bad_xref_stream{ "xref stream /Index entries must be integers" };
+
+        const int start = ast::as< int >(arr[i]);
+        const int len = ast::as< int >(arr[i + 1]);
+
         if (start < 0 || len < 0)
             throw bad_xref_stream{ "xref stream /Index has a negative value" };
+
+        index.emplace_back(start, len);
+    }
 
     return index;
 }

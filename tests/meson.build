@@ -30,6 +30,6 @@ foreach template : templates
         include_directories : includes,
         link_with : libypdf,
         dependencies : [ boost_deps, libturbojpeg_dep, libjpeg_dep,
-                         ccittfax_dep, jbig2dec_dep, openjpeg_dep, range_v3_dep ])
+                         ccittfax_dep, jbig2dec_dep, openjpeg_dep ])
     test(template + '_test', exe)
 endforeach

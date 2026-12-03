@@ -120,7 +120,7 @@ git submodule update --init
 meson setup build && ninja -C build && meson test -C build
 ```
 
-Needs a C++20 compiler, Boost, range-v3, libjpeg/libturbojpeg, jbig2dec and
+Needs a C++20 compiler, Boost, libjpeg/libturbojpeg, jbig2dec and
 OpenJPEG; libccittfax comes in as the submodule. Stream decoding covers
 ASCIIHex, ASCII85, LZW, RunLength, Flate, CCITT fax, JBIG2, JPX and DCT, with
 the PNG and TIFF predictors, and honours the abbreviated filter names as well

@@ -13,18 +13,6 @@ ccittfax_dep = subproject('libccittfax').get_variable('ccittfax_dep')
 jbig2dec_dep = dependency('jbig2dec')
 openjpeg_dep = dependency('libopenjp2')
 
-# range-v3 is header-only and most distributions ship no pkg-config file for it
-# (Arch installs only the CMake package config), so probe for a header when the
-# .pc is absent.  Undeclared, the missing headers surfaced as a fatal error deep
-# in the compile instead of at configure time.
-range_v3_dep = dependency('range-v3', required : false)
-if not range_v3_dep.found()
-    if not meson.get_compiler('cpp').has_header('range/v3/algorithm/copy.hpp')
-        error('range-v3 headers not found -- install range-v3')
-    endif
-    range_v3_dep = declare_dependency()
-endif
-
 subdir('include')
 subdir('src')
 subdir('examples')

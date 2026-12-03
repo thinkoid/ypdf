@@ -17,10 +17,7 @@ namespace utf = ::boost::unit_test;
 #include <boost/test/data/monomorphic.hpp>
 namespace data = ::boost::unit_test::data;
 
-#include <range/v3/algorithm/copy.hpp>
-#include <range/v3/algorithm/equal.hpp>
-#include <range/v3/iterator/stream_iterators.hpp>
-
+#include <algorithm>
 #include <iostream>
 #include <exception>
 
@@ -107,8 +104,21 @@ BOOST_DATA_TEST_CASE(xreftbl, data::make(xreftbl_dataset), s, n, b, xreftbl_)
     BOOST_TEST (n == std::distance (first, iter));
 
     if (b) {
-        BOOST_TEST(ranges::equal(xreftbl_, attr));
+        BOOST_TEST(std::ranges::equal(xreftbl_, attr));
     }
+}
+
+// High-bit bytes must not trigger signed-char UB in std::isdigit checks.
+BOOST_AUTO_TEST_CASE(high_bit_section_byte_rejected)
+{
+    const std::string s("\xff\x80", 2);
+    auto first = s.begin(), iter = first, last = s.end();
+
+    std::vector< ast::xref_t > attr;
+    ast::dict_t trailer;
+    ypdf::parser::error_ctx_t err;
+
+    BOOST_TEST(!ypdf::parser::xrefs_section(first, iter, last, attr, trailer, err));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
