@@ -6,8 +6,12 @@
 
 #include <ypdf/detail/defs.hh>
 
-#include <cctype>
+#include <cstdint>
+#include <stdexcept>
+#include <vector>
+
 #include <boost/iostreams/concepts.hpp>
+#include <boost/iostreams/read.hpp>
 
 namespace ypdf {
 namespace iostreams {
@@ -15,17 +19,12 @@ namespace iostreams {
 struct png_predictor_input_filter_t : public boost::iostreams::input_filter
 {
     png_predictor_input_filter_t(size_t ppl, size_t cpp, size_t bpc)
-        : ppl_{ppl}, cpp_{cpp}, bpc_{bpc}, cpl_{ppl * cpp},
-          Bpp_{ (cpp  * bpc + 7) / 8},
-          Bpl_{((cpl_ * bpc + 7) / 8) + Bpp_}, // a pixel more than line size
-          line_(size_t(Bpl_)) {
-        assert(ppl_ > 0);
-        assert(cpp_ > 0);
-        assert(bpc_ > 0);
-
-        assert(0 < cpp_ && cpp_ < 32);
-        assert(0 < bpc_ && bpc_ < 16);
-
+        : ppl_{ validate_ppl(ppl) }, cpp_{ validate_cpp(cpp) },
+          bpc_{ validate_bpc(bpc) }, cpl_{ ppl_ * cpp_ },
+          Bpp_{ (cpp_ * bpc_ + 7) / 8 },
+          Bpl_{ ((cpl_ * bpc_ + 7) / 8) + Bpp_ }, // a pixel more than line size
+          line_(Bpl_, 0), prev_(Bpl_, 0)
+    {
         pos_ = Bpl_;
     }
 
@@ -40,6 +39,27 @@ struct png_predictor_input_filter_t : public boost::iostreams::input_filter
     }
 
 private:
+    static size_t validate_ppl(size_t ppl)
+    {
+        if (ppl == 0)
+            throw std::invalid_argument("PNG predictor /Columns must be > 0");
+        return ppl;
+    }
+
+    static size_t validate_cpp(size_t cpp)
+    {
+        if (cpp == 0 || cpp > 32)
+            throw std::invalid_argument("PNG predictor /Colors out of range");
+        return cpp;
+    }
+
+    static size_t validate_bpc(size_t bpc)
+    {
+        if (bpc != 1 && bpc != 2 && bpc != 4 && bpc != 8 && bpc != 16)
+            throw std::invalid_argument("PNG predictor /BitsPerComponent out of range");
+        return bpc;
+    }
+
     template< typename Source > void getline(Source &src) {
         namespace bios = ::boost::iostreams;
 
@@ -50,21 +70,17 @@ private:
             return;
         }
 
-        assert(0 <= pred && pred <= 5);
-        pred += 10;
+        if (pred < 0 || pred > 4) {
+            eof_ = true;
+            throw std::runtime_error("invalid PNG predictor tag");
+        }
 
-        uint8_t buf[16] = { 0 };
+        prev_ = line_;
 
         for (size_t i = Bpp_; i < Bpl_; ++i) {
-            std::rotate(buf, buf + 1, buf + sizeof buf);
-            buf[0] = line_[i];
+            const int ci = bios::get(src);
 
-            union {
-                int i;
-                uint8_t c;
-            } x;
-
-            if (EOF == (x.i = bios::get(src))) {
+            if (EOF == ci) {
                 if (i > Bpp_) {
                     // Allow incomplete lines
                     break;
@@ -74,41 +90,40 @@ private:
                 }
             }
 
-            int a, b, c, pa, pb, pc, p;
+            const uint8_t raw = static_cast< uint8_t >(ci);
 
             switch (pred) {
-            case 11: // PNG sub
-                line_[i] = line_[i - Bpp_] + x.c;
+            case 1: // PNG sub
+                line_[i] = uint8_t(line_[i - Bpp_] + raw);
                 break;
 
-            case 12: // PNG up
-                line_[i] = line_[i] + x.c;
+            case 2: // PNG up
+                line_[i] = uint8_t(prev_[i] + raw);
                 break;
 
-            case 13: // PNG average
-                line_[i] = ((line_[i - Bpp_] + line_[i]) / 2) + x.c;
+            case 3: // PNG average
+                line_[i] = uint8_t(((int(line_[i - Bpp_]) + int(prev_[i])) / 2) + raw);
                 break;
 
-            case 14: // PNG Paeth algorithm
-                a = line_[i - Bpp_];
-                b = line_[i];
-                c = buf[Bpp_];
+            case 4: { // PNG Paeth algorithm
+                const int a = line_[i - Bpp_];
+                const int b = prev_[i];
+                const int c = prev_[i - Bpp_];
 
-                p = a + b - c;
+                const int p = a + b - c;
 
-                if ((pa = p - a) < 0) pa = -pa;
-                if ((pb = p - b) < 0) pb = -pb;
-                if ((pc = p - c) < 0) pc = -pc;
+                int pa = p - a; if (pa < 0) pa = -pa;
+                int pb = p - b; if (pb < 0) pb = -pb;
+                int pc = p - c; if (pc < 0) pc = -pc;
 
-                if      (pa <= pb && pa <= pc) line_[i] = a + x.c;
-                else if (pb <= pc)             line_[i] = b + x.c;
-                else                           line_[i] = c + x.c;
+                if      (pa <= pb && pa <= pc) line_[i] = uint8_t(a + raw);
+                else if (pb <= pc)             line_[i] = uint8_t(b + raw);
+                else                           line_[i] = uint8_t(c + raw);
+            } break;
 
-                break;
-
-            case 10:
+            case 0: // PNG none
             default:
-                line_[i] = x.c;
+                line_[i] = raw;
                 break;
             }
         }
@@ -130,6 +145,7 @@ private:
     bool eof_ = false;
 
     std::vector< uint8_t > line_;
+    std::vector< uint8_t > prev_;
     std::size_t pos_ = 0;
 };
 

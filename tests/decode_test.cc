@@ -3,6 +3,7 @@
 
 #define BOOST_TEST_MODULE stream
 
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -144,6 +145,119 @@ BOOST_AUTO_TEST_CASE(flate_tiff_predictor)
     d.emplace_back("/DecodeParms", ast::obj_t(parms));
 
     auto out = ypdf::stream::decode(d, zlib(encoded));
+    BOOST_TEST(out.has_value());
+    BOOST_TEST(*out == expected);
+}
+
+// PNG Paeth predictor (tag 4) over two rows, exercising upper-left (c) and
+// 16-bpc support.
+BOOST_AUTO_TEST_CASE(flate_png_paeth_and_16bpc)
+{
+    // 2 columns, 1 color, 16 bpc -> Bpp = 2, 4 payload bytes/row.
+    // Row 0 (None, tag 0):  10, 20, 30, 40
+    // Row 1 (Paeth, tag 4): target 15, 25, 35, 45
+    //   i=0: a=0,  b=10, c=0  -> Paeth=10 -> delta=5
+    //   i=1: a=0,  b=20, c=0  -> Paeth=20 -> delta=5
+    //   i=2: a=15, b=30, c=10 -> p=35, pa=20, pb=5, pc=25 -> Paeth=30 -> delta=5
+    //   i=3: a=25, b=40, c=20 -> p=45, pa=20, pb=5, pc=25 -> Paeth=40 -> delta=5
+    const std::string encoded(
+        "\x00\x0a\x14\x1e\x28"
+        "\x04\x05\x05\x05\x05", 10);
+    const std::string expected(
+        "\x0a\x14\x1e\x28"
+        "\x0f\x19\x23\x2d", 8);
+
+    ast::dict_t parms;
+    parms.emplace_back("/Predictor", ast::obj_t(15));
+    parms.emplace_back("/Columns", ast::obj_t(2));
+    parms.emplace_back("/Colors", ast::obj_t(1));
+    parms.emplace_back("/BitsPerComponent", ast::obj_t(16));
+
+    ast::dict_t d;
+    d.emplace_back("/Filter", name("/FlateDecode"));
+    d.emplace_back("/DecodeParms", ast::obj_t(parms));
+
+    auto out = ypdf::stream::decode(d, zlib(encoded));
+    BOOST_TEST(out.has_value());
+    BOOST_TEST(*out == expected);
+}
+
+// Invalid /DecodeParms predictor values or bad PNG row tags must return
+// nullopt instead of aborting on assertions.
+BOOST_AUTO_TEST_CASE(malformed_predictor_rejected)
+{
+    {
+        ast::dict_t parms;
+        parms.emplace_back("/Predictor", ast::obj_t(12));
+        parms.emplace_back("/Columns", ast::obj_t(0));
+        ast::dict_t d;
+        d.emplace_back("/Filter", name("/FlateDecode"));
+        d.emplace_back("/DecodeParms", ast::obj_t(parms));
+        BOOST_TEST(!ypdf::stream::decode(d, zlib("\x00\x01")).has_value());
+    }
+
+    {
+        // Bad PNG row tag byte (99).
+        ast::dict_t parms;
+        parms.emplace_back("/Predictor", ast::obj_t(15));
+        parms.emplace_back("/Columns", ast::obj_t(2));
+        ast::dict_t d;
+        d.emplace_back("/Filter", name("/FlateDecode"));
+        d.emplace_back("/DecodeParms", ast::obj_t(parms));
+        BOOST_TEST(!ypdf::stream::decode(d, zlib(std::string("\x63\x01\x02", 3)))
+                        .has_value());
+    }
+}
+
+// A 1-byte trailing ASCII85 group is malformed and must return nullopt rather
+// than aborting on an assertion.
+BOOST_AUTO_TEST_CASE(ascii85_truncated_group_rejected)
+{
+    auto out = ypdf::stream::decode(with_filter("/ASCII85Decode"), "A~>");
+    BOOST_TEST(!out.has_value());
+}
+
+// /LZWDecode honours /EarlyChange 0 in /DecodeParms.
+BOOST_AUTO_TEST_CASE(lzw_early_change_zero_via_decode)
+{
+    // Encode clear(256), 0..255 with EarlyChange=0 (widens at entry 511), EOD.
+    std::string raw;
+    uint32_t acc = 0;
+    int bits = 0;
+    auto put = [&](uint32_t code, int w) {
+        acc = (acc << w) | (code & ((1u << w) - 1u));
+        bits += w;
+        while (bits >= 8) {
+            bits -= 8;
+            raw.push_back(char((acc >> bits) & 0xffu));
+        }
+    };
+
+    put(256, 9);
+    size_t next = 258;
+    int w = 9;
+    bool have_prev = false;
+    for (uint32_t b = 0; b < 256; ++b) {
+        put(b, w);
+        if (have_prev && ++next >= (size_t(1) << w))
+            ++w;
+        have_prev = true;
+    }
+    put(257, w);
+    if (bits > 0)
+        raw.push_back(char((acc << (8 - bits)) & 0xffu));
+
+    ast::dict_t parms;
+    parms.emplace_back("/EarlyChange", ast::obj_t(0));
+    ast::dict_t d;
+    d.emplace_back("/Filter", name("/LZWDecode"));
+    d.emplace_back("/DecodeParms", ast::obj_t(parms));
+
+    std::string expected;
+    for (int i = 0; i < 256; ++i)
+        expected.push_back(char(i));
+
+    auto out = ypdf::stream::decode(d, raw);
     BOOST_TEST(out.has_value());
     BOOST_TEST(*out == expected);
 }

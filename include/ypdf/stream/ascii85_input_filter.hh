@@ -5,6 +5,8 @@
 
 #include <ypdf/detail/defs.hh>
 
+#include <stdexcept>
+
 #include <boost/endian/conversion.hpp>
 namespace endian = boost::endian;
 
@@ -56,7 +58,7 @@ private:
         };
 
         for (int c; EOF != (c = bios::get(src));) {
-            ASSERT(0 <= c && c < 256);
+            YPDF_ASSERT(0 <= c && c < 256);
 
             if (0 == arr[c])
                 throw std::runtime_error("invalid character");
@@ -122,11 +124,13 @@ private:
         for (; i < 5 && EOF != c[i]; ++i)
             ;
 
-        ASSERT(1 != i);
+        if (1 == i)
+            throw std::runtime_error("truncated ASCII85 group");
+
         size_t n = i > 1 ? i - 1 : 0;
 
         for (; i < 5; ++i) {
-            ASSERT(EOF == c[i]);
+            YPDF_ASSERT(EOF == c[i]);
             c[i] = 'u';
         }
 

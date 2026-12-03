@@ -6,15 +6,19 @@
 #include <ypdf/detail/defs.hh>
 #include <ypdf/stream/lzw_filter_base.hh>
 
-#include <map>
-#include <string>
+#include <array>
+#include <cstdint>
+#include <stdexcept>
+
+#include <boost/iostreams/concepts.hpp>
+#include <boost/iostreams/read.hpp>
 
 namespace ypdf::iostreams {
 
 struct lzw_input_filter_t : ::boost::iostreams::input_filter, lzw_filter_base_t
 {
-    explicit lzw_input_filter_t()
-        : table(make_table())
+    explicit lzw_input_filter_t(int early_change = 1)
+        : early_(early_change != 0)
     {
     }
 
@@ -23,69 +27,76 @@ struct lzw_input_filter_t : ::boost::iostreams::input_filter, lzw_filter_base_t
         if (eof)
             return EOF;
 
-        if (0 == cur) {
-            const size_t code = do_get(src);
+        if (stack_pos == 0) {
+            code_type code;
 
-            switch (code) {
-            case eod_code:
-                return eof = true, EOF;
+            for (;;) {
+                code = do_get(src);
 
-            case clear_code:
-                table = make_table();
-
-                next = first_code;
-                bits = min_bits;
-
-                return get(src);
-
-            default: {
-                auto iter = table.find(code);
-
-                if (iter == table.end()) {
-                    ASSERT(prev && !prev->empty());
-                    iter = table.emplace(code, *prev + (*prev)[0]).first;
+                if (code == eod_code) {
+                    eof = true;
+                    return EOF;
                 }
 
-                cur = &iter->second;
-                pos = 0;
-            } break;
+                if (code == clear_code) {
+                    next = first_code;
+                    bits = min_bits;
+                    prev_code = no_code;
+                    continue;
+                }
+
+                break;
             }
 
-            // PDF LZWDecode uses EarlyChange=1 by default: widen the code one
-            // step before the table actually fills (at 2^bits-1, not 2^bits).
-            // The width is checked here, before this code's entry is appended
-            // (next is the pre-append count), so the threshold is 2^bits-2.
-            if (bits < max_bits && (1UL << bits) - 2 <= next)
+            if (code >= next) {
+                // Only code == next (the KwKwK case) is valid, and only when
+                // a previous code exists and the table is not yet full.
+                if (code > next || prev_code == no_code || next >= max_codes) {
+                    eof = true;
+                    throw std::runtime_error("corrupt LZW code");
+                }
+
+                stack[stack_pos++] = first_byte;
+                push_chain(prev_code);
+            } else {
+                push_chain(uint16_t(code));
+            }
+
+            const uint8_t new_first = stack[stack_pos - 1];
+
+            if (prev_code != no_code && next < max_codes) {
+                prefix[next] = prev_code;
+                suffix[next] = new_first;
+                ++next;
+            }
+
+            // PDF LZWDecode defaults to EarlyChange=1: widen one entry before
+            // the table fills (at 2^bits - 1); EarlyChange=0 widens at 2^bits.
+            const size_t limit = (size_t(1) << bits) - (early_ ? 1 : 0);
+            if (bits < max_bits && next >= limit)
                 ++bits;
 
-            if (prev && !prev->empty() && (1UL << max_bits) > next)
-                table[next++] = *prev + cur->at(0);
-
-            prev = cur;
+            prev_code = uint16_t(code);
+            first_byte = new_first;
         }
 
-        ASSERT(cur && pos < cur->size());
-        const int c = static_cast< unsigned char >(cur->at(pos));
-
-        if (++pos >= cur->size()) {
-            cur = 0;
-            pos = 0;
-        }
-
-        return c;
+        return stack[--stack_pos];
     }
 
     template< typename Source > void close(Source &) { eof = true; }
 
 private:
-    static std::map< size_t, std::string > make_table()
+    static constexpr size_t   max_codes = size_t(1) << max_bits;
+    static constexpr uint16_t no_code   = 0xffff;
+
+    void push_chain(uint16_t code)
     {
-        std::map< size_t, std::string > table;
+        while (code >= 256) {
+            stack[stack_pos++] = suffix[code];
+            code = prefix[code];
+        }
 
-        for (size_t i = 0; i < 256; ++i)
-            table[i] = std::string(1UL, i);
-
-        return table;
+        stack[stack_pos++] = uint8_t(code);
     }
 
     template< typename Source > size_t do_get(Source &src)
@@ -108,12 +119,16 @@ private:
     }
 
 private:
-    std::map< size_t, std::string > table;
+    std::array< uint16_t, max_codes > prefix{};
+    std::array< uint8_t,  max_codes > suffix{};
+    std::array< uint8_t,  max_codes > stack{};
+    size_t stack_pos = 0;
 
-    std::string *cur = 0, *prev = 0;
-    std::size_t  pos = 0;
+    uint16_t prev_code = no_code;
+    uint8_t  first_byte = 0;
 
     size_t buf = 0, bits = min_bits, pending = 0, next = first_code;
+    bool   early_ = true;
     bool   eof = false;
 };
 

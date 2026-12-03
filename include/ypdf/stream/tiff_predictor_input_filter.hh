@@ -7,6 +7,7 @@
 #include <ypdf/detail/defs.hh>
 
 #include <cstdint>
+#include <stdexcept>
 #include <vector>
 
 #include <boost/iostreams/concepts.hpp>
@@ -24,14 +25,12 @@ namespace iostreams {
 struct tiff_predictor_input_filter_t : public boost::iostreams::input_filter
 {
     tiff_predictor_input_filter_t(size_t ppl, size_t cpp, size_t bpc)
-        : ppl_{ppl}, cpp_{cpp}, bpc_{bpc}, cpl_{ppl * cpp},
-          Bpp_{ (cpp  * bpc + 7) / 8},
-          Bpl_{((cpl_ * bpc + 7) / 8) + Bpp_}, // a pixel more than line size
-          line_(size_t(Bpl_)) {
-        assert(0 < ppl_);
-        assert(0 < cpp_ && cpp_ <= 32);
-        assert(0 < bpc_ && bpc_ <= 16);
-
+        : ppl_{ validate_ppl(ppl) }, cpp_{ validate_cpp(cpp) },
+          bpc_{ validate_bpc(bpc) }, cpl_{ ppl_ * cpp_ },
+          Bpp_{ (cpp_ * bpc_ + 7) / 8 },
+          Bpl_{ ((cpl_ * bpc_ + 7) / 8) + Bpp_ }, // a pixel more than line size
+          line_(Bpl_, 0)
+    {
         pos_ = Bpl_;
     }
 
@@ -46,6 +45,26 @@ struct tiff_predictor_input_filter_t : public boost::iostreams::input_filter
     }
 
 private:
+    static size_t validate_ppl(size_t ppl)
+    {
+        if (ppl == 0)
+            throw std::invalid_argument("TIFF predictor /Columns must be > 0");
+        return ppl;
+    }
+
+    static size_t validate_cpp(size_t cpp)
+    {
+        if (cpp == 0 || cpp > 32)
+            throw std::invalid_argument("TIFF predictor /Colors out of range");
+        return cpp;
+    }
+
+    static size_t validate_bpc(size_t bpc)
+    {
+        if (bpc != 1 && bpc != 2 && bpc != 4 && bpc != 8 && bpc != 16)
+            throw std::invalid_argument("TIFF predictor /BitsPerComponent out of range");
+        return bpc;
+    }
     template< typename Source > void getline(Source &src) {
         namespace bios = ::boost::iostreams;
 

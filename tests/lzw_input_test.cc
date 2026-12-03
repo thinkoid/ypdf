@@ -3,7 +3,9 @@
 
 #define BOOST_TEST_MODULE iostreams
 
+#include <cstdint>
 #include <string>
+#include <vector>
 
 #include <boost/test/unit_test.hpp>
 namespace utf = boost::unit_test;
@@ -16,10 +18,10 @@ namespace io = boost::iostreams;
 
 BOOST_AUTO_TEST_SUITE(lzw_input)
 
-static std::string decode(const unsigned char *p, size_t n)
+static std::string decode(const unsigned char *p, size_t n, int early_change = 1)
 {
     io::filtering_istream s;
-    s.push(ypdf::iostreams::lzw_input_filter_t());
+    s.push(ypdf::iostreams::lzw_input_filter_t(early_change));
     s.push(io::array_source(reinterpret_cast< const char * >(p), n));
 
     std::string out;
@@ -27,6 +29,30 @@ static std::string decode(const unsigned char *p, size_t n)
         out.push_back(char(c));
     return out;
 }
+
+// Pack variable-width MSB-first LZW codes into bytes.
+struct bit_writer
+{
+    std::vector< unsigned char > bytes;
+    uint32_t acc = 0;
+    int bits = 0;
+
+    void put(uint32_t code, int width)
+    {
+        acc = (acc << width) | (code & ((1u << width) - 1u));
+        bits += width;
+        while (bits >= 8) {
+            bits -= 8;
+            bytes.push_back(static_cast< unsigned char >((acc >> bits) & 0xffu));
+        }
+    }
+
+    void flush()
+    {
+        if (bits > 0)
+            bytes.push_back(static_cast< unsigned char >((acc << (8 - bits)) & 0xffu));
+    }
+};
 
 // A PDF LZWDecode stream (EarlyChange=1) of the 512-byte input 0..255,0..255.
 // The second pass adds ~255 table entries, crossing the 9->10 bit code-width
@@ -81,6 +107,66 @@ BOOST_AUTO_TEST_CASE(crosses_code_width_boundary)
         expected[i] = char(i & 0xff);
 
     BOOST_TEST(decode(enc, sizeof enc) == expected);
+}
+
+// EarlyChange=0 widens from 9 to 10 bits after entry 511 is added (one code
+// later than EarlyChange=1), and mid-stream clear_code resets the table cleanly
+// without dangling previous-code state.
+BOOST_AUTO_TEST_CASE(early_change_zero_and_midstream_clear)
+{
+    // Emit clear (256), then 256 literal bytes 0..255 (which add table entries
+    // 258..512, crossing the 9->10 bit boundary at entry 511), then another
+    // clear (256 at 10 bits), then 'A', 'B', EOD (257 at 9 bits).
+    bit_writer bw;
+    bw.put(256, 9);
+    size_t next = 258;
+    int width = 9;
+    bool have_prev = false;
+
+    for (uint32_t b = 0; b < 256; ++b) {
+        bw.put(b, width);
+        if (have_prev) {
+            ++next;
+            if (next >= (size_t(1) << width))
+                ++width;
+        }
+        have_prev = true;
+    }
+
+    // Now width == 10 (after 255 entries added -> next == 513).  Emit clear.
+    BOOST_REQUIRE(width == 10);
+    bw.put(256, width);
+    width = 9;
+    bw.put('A', width);
+    bw.put('B', width);
+    bw.put(257, width);
+    bw.flush();
+
+    std::string expected;
+    for (int i = 0; i < 256; ++i)
+        expected.push_back(char(i));
+    expected += "AB";
+
+    BOOST_TEST(decode(bw.bytes.data(), bw.bytes.size(), 0) == expected);
+}
+
+// A corrupt leading LZW code (not in table, no previous code) must fail cleanly
+// as a stream error rather than triggering an assertion.
+BOOST_AUTO_TEST_CASE(corrupt_leading_code_errors_cleanly)
+{
+    bit_writer bw;
+    bw.put(256, 9);
+    bw.put(300, 9); // invalid: table only has 0..255
+    bw.put(257, 9);
+    bw.flush();
+
+    io::filtering_istream s;
+    s.push(ypdf::iostreams::lzw_input_filter_t());
+    s.push(io::array_source(reinterpret_cast< const char * >(bw.bytes.data()),
+                            bw.bytes.size()));
+
+    BOOST_TEST(s.get() == EOF);
+    BOOST_TEST(s.bad());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

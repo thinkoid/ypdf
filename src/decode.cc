@@ -202,22 +202,34 @@ ccitt_height(const ast::dict_t &dict, const resolve_fn &resolve)
 
 // A /Predictor != 1 is a PNG/TIFF post-filter over flate/lzw; it decodes
 // after its base codec, i.e. on the consumer side, so it is pushed BEFORE
-// the base.
-void
+// the base.  Returns false on invalid predictor parameters rather than letting
+// untrusted dictionary values reach a filter constructor unchecked.
+bool
 push_predictor(io::filtering_istream &s, const ast::dict_t &pd)
 {
     const int pred = param(pd, "/Predictor", 1);
     if (pred == 1)
-        return;
+        return true;
+
+    if (pred != 2 && (pred < 10 || pred > 15))
+        return false;
 
     const int cols = param(pd, "/Columns", 1);
     const int clrs = param(pd, "/Colors", 1);
     const int bpc = param(pd, "/BitsPerComponent", 8);
 
+    if (cols <= 0 || clrs <= 0 || clrs > 32)
+        return false;
+
+    if (bpc != 1 && bpc != 2 && bpc != 4 && bpc != 8 && bpc != 16)
+        return false;
+
     if (pred == 2)
         s.push(iostreams::tiff_predictor_input_filter_t(cols, clrs, bpc));
     else
         s.push(iostreams::png_predictor_input_filter_t(cols, clrs, bpc));
+
+    return true;
 }
 
 void
@@ -245,7 +257,7 @@ push_jbig2(io::filtering_istream &s, const std::string &globals_)
 
 // Push the single decode filter of <link>.  Boost pushes consumer side first,
 // so within flate/lzw the predictor precedes its base.  Returns false for an
-// unknown filter.
+// unknown filter or invalid filter parameters.
 bool
 push_named_filter(io::filtering_istream &s, const link_t &link)
 {
@@ -262,12 +274,15 @@ push_named_filter(io::filtering_istream &s, const link_t &link)
         s.push(iostreams::runlength_input_filter_t());
     }
     else if (name_is(n, "/FlateDecode", "/Fl")) {
-        push_predictor(s, pd);
+        if (!push_predictor(s, pd))
+            return false;
         s.push(io::zlib_decompressor());
     }
     else if (name_is(n, "/LZWDecode", "/LZW")) {
-        push_predictor(s, pd);
-        s.push(iostreams::lzw_input_filter_t());
+        if (!push_predictor(s, pd))
+            return false;
+        const int early = param(pd, "/EarlyChange", 1);
+        s.push(iostreams::lzw_input_filter_t(early));
     }
     else if (name_is(n, "/CCITTFaxDecode", "/CCF")) {
         push_ccittfax(s, pd);
