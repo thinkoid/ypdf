@@ -93,7 +93,10 @@ int_dataset {
     { "-1\t", 2,  true,    -1 },
     { "+1\b", 2,  true,     1 },
     { "-1\f", 2,  true,    -1 },
-    { "9999999999", 10, false, 0 } // > INT_MAX -> reject, do not clamp
+    { "2147483647",  10, true,  2147483647 },
+    { "-2147483648", 11, true, -2147483648 },
+    { "9999999999",  10, false, 0 }, // > INT_MAX -> reject, do not clamp
+    { "-9999999999", 11, false, 0 }  // < INT_MIN -> reject, do not clamp
 };
 
 BOOST_DATA_TEST_CASE(int_, data::make (int_dataset), s, n, b, val)
@@ -139,7 +142,12 @@ double_dataset {
     { "+1.e-1 ",   6,      true,       .1 }, // 25
     { "+1.e-02 ",  7,      true,      .01 }, // 26
     { "+1.e-03 ",  7,      true,     .001 }, // 27
-    { "1.0e400 ",  7,     false,        0 }  // 28 -> overflow -> reject
+    { "1.0e400 ",  7,     false,        0 }, // 28 -> overflow -> reject
+    { "1.0e-400 ", 8,     false,        0 }, // 29 -> underflow -> reject
+    { ".5",        2,      true,       .5 }, // 30
+    { "+.5",       3,      true,       .5 }, // 31
+    { "-.5",       3,      true,      -.5 }, // 32
+    { ".e3",       3,     false,        0 }  // 33 -> no mantissa digits -> reject
 };
 
 BOOST_DATA_TEST_CASE(double_, data::make (double_dataset), s, n, b, val)

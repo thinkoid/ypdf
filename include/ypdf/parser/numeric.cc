@@ -6,6 +6,7 @@
 #include <ypdf/parser/numeric.hh>
 #include <ypdf/parser/skip.hh>
 
+#include <charconv>
 #include <limits>
 #include <string>
 
@@ -53,32 +54,28 @@ typename std::enable_if< std::is_integral_v< T >, bool >::type
 int_(Iterator first, Iterator &iter, Iterator last, T &attr, error_ctx_t &err)
 {
     if (iter != last) {
-        std::stringstream ss;
+        std::string buf;
 
-        if (*iter == '+' || *iter == '-')
-            ss << *iter++;
+        if (*iter == '+')
+            ++iter; // std::from_chars rejects a leading '+'
+        else if (*iter == '-')
+            buf.push_back(*iter++);
 
         bool empty = true;
 
         for (; iter != last && std::isdigit((unsigned char)*iter); ++iter, empty = false)
-            ss << *iter;
+            buf.push_back(*iter);
 
         if (!empty) {
-            long long v;
-            try {
-                v = std::stoll(ss.str());
-            } catch (const std::out_of_range &) {
-                // Too large even for long long -- a malformed value, not a
-                // number we can faithfully represent.  Reject it rather than
-                // clamp it into a plausible-looking object number/offset/length.
+            T v{};
+            const auto [ptr, ec] =
+                std::from_chars(buf.data(), buf.data() + buf.size(), v);
+            if (ec != std::errc{} || ptr != buf.data() + buf.size()) {
+                // Out of range for T -- reject rather than silently clamping
+                // into a plausible-looking object number, offset, or length.
                 return fail(first, iter, err, "integer (out of range)");
             }
-            // Likewise reject a value that fits long long but not T, rather than
-            // silently truncating it (e.g. a huge /Length into an int).
-            if (v > (long long)std::numeric_limits< T >::max() ||
-                v < (long long)std::numeric_limits< T >::min())
-                return fail(first, iter, err, "integer (out of range)");
-            return attr = static_cast< T >(v), true;
+            return attr = v, true;
         }
     }
 
@@ -90,13 +87,15 @@ bool double_(Iterator first, Iterator &iter, Iterator last, double &attr,
              error_ctx_t &err)
 {
     if (iter != last) {
-        std::stringstream ss;
+        std::string buf;
 
         //
         // Consume sign, if any:
         //
-        if (*iter == '+' || *iter == '-')
-            ss << *iter++;
+        if (*iter == '+')
+            ++iter; // std::from_chars rejects a leading '+'
+        else if (*iter == '-')
+            buf.push_back(*iter++);
 
         bool empty = true;
 
@@ -104,29 +103,29 @@ bool double_(Iterator first, Iterator &iter, Iterator last, double &attr,
         // Consume digits leading to decimal point:
         //
         for (; iter != last && std::isdigit((unsigned char)*iter); ++iter, empty = false)
-            ss << *iter;
+            buf.push_back(*iter);
 
         // Expect a decimal point, required by format:
         //
         if (iter == last || *iter != '.')
             return fail(first, iter, err, "'.' in real number");
 
-        ss << *iter++;
+        buf.push_back(*iter++);
 
         //
         // Consume trailing digits, if any:
         //
         for (; iter != last && std::isdigit((unsigned char)*iter); ++iter, empty = false)
-            ss << *iter;
+            buf.push_back(*iter);
 
         //
         // Non-conforming exponential format:
         //
         if (iter != last && (*iter == 'e' || *iter == 'E')) {
-            ss << *iter++;
+            buf.push_back(*iter++);
 
             if (iter != last && (*iter == '+' || *iter == '-'))
-                ss << *iter++;
+                buf.push_back(*iter++);
 
             empty = true;
 
@@ -134,18 +133,20 @@ bool double_(Iterator first, Iterator &iter, Iterator last, double &attr,
             // Consume trailing digits, if any:
             //
             for (; iter != last && std::isdigit((unsigned char)*iter); ++iter, empty = false)
-                ss << *iter;
+                buf.push_back(*iter);
         }
 
         if (!empty) {
-            try {
-                return attr = std::stod(ss.str()), true;
-            } catch (const std::out_of_range &) {
+            double v = 0;
+            const auto [ptr, ec] =
+                std::from_chars(buf.data(), buf.data() + buf.size(), v);
+            if (ec == std::errc::result_out_of_range) {
                 // Magnitude too large/small for double -- a malformed real,
-                // not a value we can represent.  Reject rather than let the
-                // exception escape the parser.
+                // not a value we can represent.  Reject cleanly.
                 return fail(first, iter, err, "real number (out of range)");
             }
+            if (ec == std::errc{} && ptr == buf.data() + buf.size())
+                return attr = v, true;
         }
     }
 
