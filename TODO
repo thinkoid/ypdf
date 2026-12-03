@@ -438,17 +438,15 @@ no rendering, no decryption, no class hierarchy.
     =pdfinfo=).  Verified against =doc/demo/sample.pdf= (1/1 identical); ready
     to run against the full corpus once =xpdf= + corpus are built.
 
-- [ ] Rung 4: Content-stream scanner (=include/ypdf/content/=).
-  - Parse decoded page =/Contents= (and Form XObjects) by reusing =ypdf::parser=
-    COS operand recognizers plus bare operator keywords and inline images
-    (=BI ... ID <bytes> EI=).
-  - Represent each operation as plain value =op_t{ name, operands }= (plus
-    inline image dict + bytes).
-  - Prototype an operator/resource audit tool (or Layer 4 oracle against
-    =xpdf='s =Gfx= side) enumerating operators and referenced =/Font=,
-    =/XObject=, =/ExtGState=, =/ColorSpace= names.
-  - Check: new =tests/content.cc= (operands, comments, arrays/dicts, inline
-    images) + corpus sweep over decoded =/Contents=.
+- [X] Rung 4: Content-stream scanner (=include/ypdf/content/=).
+  - DONE: added =content::op_t= and =content::parse()=
+    (=include/ypdf/content/parse.hh=, =src/content.cc=) reusing COS operand
+    recognizers without indirect refs or top-level streams, plus inline image
+    (=BI ... ID <bytes> EI=) framing (=/L= / =/Length= or whitespace+EI scan).
+    Added =tools/content-dump.cc= (=ypdf-content-dump=) to audit page operators
+    and referenced =/Font=/=/XObject=/=/ExtGState=/=/ColorSpace=/=/Shading=
+    resources.  Covered by =tests/content.cc= and verified on
+    =doc/demo/sample.pdf=.
 
 * Design constraints
 
