@@ -336,94 +336,70 @@
 
 * Model, filters, and hygiene
 
-- [ ] Bounds-check xref and =ObjStm= offsets before advancing iterators.
+- [X] Bounds-check xref and =ObjStm= offsets before advancing iterators.
   - Source: =src/doc.cc:78= (=frame_indirect=), =src/doc.cc:126= (=fetch_basic=),
     =src/doc.cc:223= (=fetch_objstm=).
   - =std::advance(it, x.off)= and
     =std::advance(ob, (std::ptrdiff_t)first_off + table[x.pos].second)= do not
     check for negative or past-end offsets; hostile xref or =ObjStm= data causes
     UB.
-  - Fix: validate =0 <= x.off && x.off <= source.size()= before seeking in
-    =fetch_basic=/=frame_indirect=, and validate =first_off >= 0=,
-    =table[x.pos].second >= 0=, and their sum =<= decoded.size()= (without
-    signed overflow) in =fetch_objstm=, returning an empty object on failure.
-  - Check: add regression cases to =tests/doc.cc= for negative and past-EOF xref
-    and =ObjStm= offsets; =meson test -C build=.
+  - DONE: validated =x.off= against =doc.source= in =fetch_basic=/=frame_indirect=,
+    and validated =N=, =/First=, and each entry offset against =decoded.size()=
+    in =load_objstm=/=fetch_objstm=.  Covered by =out_of_range_xref_offset_rejected=
+    and =out_of_range_objstm_offset_rejected= in =tests/doc.cc=.
 
-- [ ] Replace untrusted-input assertions in stream filters with decode errors
+- [X] Replace untrusted-input assertions in stream filters with decode errors
   (and tighten LZW).
   - Source: =include/ypdf/stream/png_predictor_input_filter.hh:22-27,53=,
     =include/ypdf/stream/tiff_predictor_input_filter.hh:31-33=,
     =include/ypdf/stream/lzw_input_filter.hh:45,81-89,111=,
     =include/ypdf/stream/ascii85_input_filter.hh:125=,
     =src/decode.cc:206-221,268-271=.
-  - =png_predictor_input_filter_t= asserts on =/Columns=, =/Colors=,
-    =/BitsPerComponent= (also rejecting legal 16-bpc streams via =bpc_ < 16=),
-    and asserts =0 <= pred && pred <= 5= on decoded bytes.
-    =tiff_predictor_input_filter_t= asserts on =/Columns=, =/Colors=,
-    =/BitsPerComponent=.  =lzw_input_filter_t= asserts =prev && !prev->empty()=
-    on a corrupt leading code, stores its 4096-entry table in a
-    =std::map<size_t, std::string>=, and hardcodes =EarlyChange=1= instead of
-    honouring =/EarlyChange 0= from =/DecodeParms=.
-    =ascii85_input_filter_t= asserts =1 != i= on a 1-byte trailing group.
-  - Fix: validate predictor parameters in =push_predictor()= (and allow
-    =bpc == 16= in PNG predictor), turn bad predictor bytes / corrupt LZW
-    codes / malformed ASCII85 trailing byte into stream errors caught by
-    =decode()=, wire =/EarlyChange= through =decode.cc= into
-    =lzw_input_filter_t=, and replace LZW's =std::map= with a flat table.
-  - Check: add malformed-input and =/EarlyChange 0= unit tests; verify
-    =meson test -C build= and =tools/xstream-oracle.sh=.
+  - DONE: validated predictor parameters in =push_predictor()= and in both
+    predictor constructors (allowing 16-bpc in PNG predictor); replaced PNG
+    Paeth's fixed =buf[16]= left-rotate (which overflowed for =Bpp >= 16= and
+    misread upper-left =c=) with a =prev_= row buffer and converted invalid row
+    tags to exceptions; replaced ASCII85's 1-byte group assert with an
+    exception; rewrote =lzw_input_filter_t= onto a flat 4096-entry
+    prefix/suffix table (fixing the mid-stream =clear_code= dangling =prev=
+    pointer and corrupt-code assert) and wired =/EarlyChange= from
+    =src/decode.cc=.  Covered in =tests/decode_test.cc= and
+    =tests/lzw_input_test.cc=.
 
-- [ ] Cache decoded =ObjStm= payloads and header tables in =doc_t=.
-  - Source: =src/doc.cc:174-236= (=fetch_objstm=).
-  - Although the container =iobj_t= is memoized in =doc.cache=, =fetch_objstm()=
-    re-inflates the entire object stream and re-parses its =N=-pair header table
-    on every object fetched from that container ($O(N^2)$ when enumerating a
-    compressed PDF).
-  - Fix: memoize the decoded buffer and parsed =(objnum, offset)= table per
-    object-stream container number inside =doc_t=.
-  - Check: =tests/doc.cc= passes (add a multi-object =ObjStm= case) and
-    =tools/xstream-oracle.sh= stays identical.
+- [X] Cache decoded =ObjStm= payloads and header tables in =doc_t=.
+  - Source: =include/ypdf/model/doc.hh=, =src/doc.cc= (=load_objstm=/=fetch_objstm=).
+  - DONE: added =doc_t::objstms= (=unordered_map<int, objstm_t>=) with
+    cycle-safe placeholder insertion so fetching multiple objects from one
+    =ObjStm= inflates and indexes it once.  Covered by =objstm_multi_object_cached=
+    in =tests/doc.cc=.
 
-- [ ] Drop the =range-v3= dependency in favour of C++20 =<ranges>= / plain
+- [X] Drop the =range-v3= dependency in favour of C++20 =<ranges>= / plain
   loops.
-  - Source: =meson.build:16-26=, =include/ypdf/parser/xrefstm.cc:15-19,58-75=,
-    =examples/ypdf.cc:21-23,240-244=, =tests/xref.cc:20-22=, plus
-    =range_v3_dep= in =src/=, =examples/=, =tests/=, =tools/meson.build= and
-    =README.md:123=.
-  - Only three files include =<range/v3/...>= (=examples/ypdf.cc= and
-    =tests/xref.cc= are already standard C++20; =xrefstm.cc='s =to_tuple_array=
-    is a short loop), yet pulling in =range-v3= adds a required external
-    dependency and emits four CMake generator-expression warnings at configure
-    time.
-  - Fix: replace those three sites with standard C++20, remove =range_v3_dep=
-    from the Meson files, and update =README.md=.
-  - Check: clean =meson setup build && ninja -C build && meson test -C build=
-    with no =range-v3= dependency or configure warnings.
+  - Source: =meson.build=, =include/ypdf/parser/xrefstm.cc=,
+    =examples/ypdf.cc=, =tests/xref.cc=, sub-directory =meson.build= files,
+    =README.md=.
+  - DONE: replaced all three =range/v3= uses with standard C++20 and direct
+    element-type-checked loops in =xrefstm.cc=, removed =range_v3_dep= across
+    the build, and updated =README.md=.  Clean configure with zero warnings.
 
-- [ ] Clean up library-surface and parser papercuts.
-  - [ ] Stop leaking bare =#define ASSERT= from the public header.
-    - Source: =include/ypdf/detail/defs.hh:11=.
-    - Fix: drop =ASSERT= in favour of =YPDF_ASSERT= (updating internal uses).
-    - Check: full build + =meson test -C build=.
-  - [ ] Cast =char= to =unsigned char= before =std::isdigit= in =xref.cc=.
-    - Source: =include/ypdf/parser/xref.cc:131,156=.
-    - Fix: cast =(unsigned char)*iter= as in =numeric.cc= and =parser.cc=.
-    - Check: =tests/xref.cc= (including high-bit bytes at section start).
-  - [ ] Avoid constructing a =std::stringstream= per number in =int_()= and
+- [-] Clean up library-surface and parser papercuts.
+  - [X] Stop leaking bare =#define ASSERT= from the public header.
+    - DONE: removed =#define ASSERT= from =include/ypdf/detail/defs.hh= and
+      migrated internal uses to =YPDF_ASSERT=.
+  - [X] Cast =char= to =unsigned char= before =std::isdigit= in =xref.cc=.
+    - DONE: cast in =include/ypdf/parser/xref.cc= (and =std::isprint= in
+      =include/ypdf/parser/error.cc=); covered by
+      =high_bit_section_byte_rejected= in =tests/xref.cc=.
+  - [X] Avoid constructing a =std::stringstream= per number in =int_()= and
     =double_()=.
-    - Source: =include/ypdf/parser/numeric.cc:56-82,93-149=.
-    - Fix: accumulate into a small stack buffer / =std::string= or parse with
-      =std::from_chars= (keeping exact overflow/rejection semantics).
-    - Check: =tests/numeric.cc= and =tools/xparser-oracle.sh=.
-  - [ ] Check generation number on =fetch(doc, ref)=.
-    - Source: =src/doc.cc:27-35,44,394-423=.
-    - =find()= and =doc.cache= key on =ref.num= alone and ignore =ref.gen=, so
-      a stale generation reference resolves to the newer object instead of
-      failing.
-    - Fix: verify =x.ref().gen == ref.gen= when resolving by =ref_t= (and
-      guard cache hits against generation mismatch).
-    - Check: add a stale-generation test in =tests/doc.cc=.
+    - DONE: switched =int_()= and =double_()= in =include/ypdf/parser/numeric.cc=
+      to =std::string= + =std::from_chars=, preserving overflow/underflow
+      rejection without exceptions; expanded =tests/numeric.cc=.
+  - [X] Check generation number on =fetch(doc, ref)=.
+    - DONE: =fetch(doc, ref)= verifies =x->ref().gen == ref.gen= before
+      returning a cached/fetched object, returning a stable empty object without
+      poisoning =doc.cache=.  Covered by =stale_generation_rejected= in
+      =tests/doc.cc=.
   - [ ] Reconcile decoded =name_t= vs raw =string_t= representation.
     - Source: =include/ypdf/parser/name.cc:24-38= vs
       =include/ypdf/parser/string.cc:13-136=.
