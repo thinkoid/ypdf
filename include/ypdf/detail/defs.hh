@@ -8,7 +8,6 @@
 
 #include <boost/assert.hpp>
 #define YPDF_ASSERT BOOST_ASSERT
-#define ASSERT YPDF_ASSERT
 
 #define YPDF_UNUSED(x) ((void)&x)
 

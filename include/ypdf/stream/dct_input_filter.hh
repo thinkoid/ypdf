@@ -99,7 +99,7 @@ private:
     template< typename Source >
     void do_skip(Source &source, jpeg_decompress_struct *ptr, long n)
     {
-        ASSERT(&src_ == reinterpret_cast< jpeg_custom_source_mgr * >(ptr->src));
+        YPDF_ASSERT(&src_ == reinterpret_cast< jpeg_custom_source_mgr * >(ptr->src));
 
         if (n > 0) {
             while (n > (long)src_.pub.bytes_in_buffer) {
