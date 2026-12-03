@@ -1,4 +1,5 @@
 install_headers(
+    'ypdf/content/parse.hh',
     'ypdf/detail/defs.hh',
     'ypdf/detail/overloaded.hh',
     'ypdf/model/doc.hh',

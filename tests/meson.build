@@ -5,6 +5,7 @@ templates = [
     'asciihex_input_test',
     'asciihex_output_test',
     'comment',
+    'content',
     'decode_test',
     'doc',
     'eol',
