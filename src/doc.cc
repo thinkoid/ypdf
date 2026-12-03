@@ -74,6 +74,9 @@ frame_indirect(doc_t &doc, const ast::basic_xref_t &x)
 {
     const char *first = doc.source.begin(), *last = doc.source.end();
 
+    if (x.off < 0 || x.off >= std::distance(first, last))
+        return {};
+
     const char *it = first;
     std::advance(it, x.off);
 
@@ -122,6 +125,9 @@ fetch_basic(doc_t &doc, const ast::basic_xref_t &x)
 {
     const char *first = doc.source.begin(), *last = doc.source.end();
 
+    if (x.off < 0 || x.off >= std::distance(first, last))
+        return {};
+
     const char *it = first;
     std::advance(it, x.off);
 
@@ -167,34 +173,43 @@ inflate(doc_t &doc, const ast::dict_t &dict, const ast::stream_t &raw)
                        std::istreambuf_iterator< char >());
 }
 
-// Extract object x.pos from the ObjStm whose container is x.stream.  The
-// container goes through fetch(), so it is parsed once no matter how many of
-// its objects are extracted.
-ast::iobj_t
-fetch_objstm(doc_t &doc, const ast::stream_xref_t &x)
+// Decode and index an ObjStm container once, memoized in doc.objstms.
+const objstm_t &
+load_objstm(doc_t &doc, int num)
 {
-    const auto *cx = find(doc, x.stream.num);
+    if (const auto it = doc.objstms.find(num); it != doc.objstms.end())
+        return it->second;
+
+    // Placeholder first, mirroring doc.cache, so a cyclic container reference
+    // lands on an empty table instead of recursing forever.
+    auto &slot = doc.objstms.emplace(num, objstm_t{}).first->second;
+
+    const auto *cx = find(doc, num);
     if (!cx || !ast::is< ast::basic_xref_t >(*cx))
-        return {};
+        return slot;
 
     const ast::iobj_t &container = fetch(doc, *cx);
 
     const auto &body = container.body;
     if (body.size() < 2 || !ast::is< ast::dict_t >(body[0]) ||
         !ast::is< ast::stream_t >(body[1]))
-        return {};
+        return slot;
 
     const auto &dict = ast::as< ast::dict_t >(body[0]);
     const auto &raw = ast::as< ast::stream_t >(body[1]);
 
     if (!ast::has(dict, "/N") || !ast::has(dict, "/First") ||
         !ast::is< int >(ast::at(dict, "/N")) || !ast::is< int >(ast::at(dict, "/First")))
-        return {};
+        return slot;
 
     const int N = ast::as< int >(ast::at(dict, "/N"));
     const int first_off = ast::as< int >(ast::at(dict, "/First"));
+    if (N < 0 || first_off < 0)
+        return slot;
 
-    const std::string decoded = inflate(doc, dict, raw);
+    std::string decoded = inflate(doc, dict, raw);
+    if (std::size_t(first_off) > decoded.size())
+        return slot;
 
     // header: N pairs of "objnum offset" (offsets relative to /First)
     auto df = decoded.cbegin(), it = df, de = decoded.cend();
@@ -216,14 +231,36 @@ fetch_objstm(doc_t &doc, const ast::stream_xref_t &x)
         table.emplace_back(onum, ooff);
     }
 
-    if (x.pos >= table.size())
+    slot.decoded = std::move(decoded);
+    slot.first = first_off;
+    slot.table = std::move(table);
+
+    return slot;
+}
+
+// Extract object x.pos from the ObjStm whose container is x.stream.  Both the
+// container and its decoded payload/index are memoized, so fetching multiple
+// objects from the same ObjStm inflates it once.
+ast::iobj_t
+fetch_objstm(doc_t &doc, const ast::stream_xref_t &x)
+{
+    const objstm_t &stm = load_objstm(doc, x.stream.num);
+
+    if (x.pos >= stm.table.size())
         return {};
 
-    auto ob = decoded.cbegin();
-    std::advance(ob, (std::ptrdiff_t)first_off + table[x.pos].second);
+    const int rel = stm.table[x.pos].second;
+    if (rel < 0 ||
+        std::size_t(rel) > stm.decoded.size() - std::size_t(stm.first))
+        return {};
 
+    auto df = stm.decoded.cbegin(), de = stm.decoded.cend();
+    auto ob = df;
+    std::advance(ob, std::ptrdiff_t(std::size_t(stm.first) + std::size_t(rel)));
+
+    parser::error_ctx_t err;
     ast::obj_t val;
-    if (!ypdf::parser::obj(decoded.cbegin(), ob, de, val, err))
+    if (!ypdf::parser::obj(df, ob, de, val, err))
         return {};
 
     // One-element body so it renders like any other plain-value object.
@@ -231,7 +268,7 @@ fetch_objstm(doc_t &doc, const ast::stream_xref_t &x)
     body_.emplace_back(std::move(val));
 
     return ast::iobj_t {
-        ast::xref_t(ast::basic_xref_t{ { table[x.pos].first, 0 }, 0 }),
+        ast::xref_t(ast::basic_xref_t{ { stm.table[x.pos].first, 0 }, 0 }),
         std::move(body_) };
 }
 
@@ -412,14 +449,13 @@ fetch(doc_t &doc, const ast::xref_t &x)
 const ast::iobj_t &
 fetch(doc_t &doc, const ast::ref_t &ref)
 {
-    if (const auto it = doc.cache.find(ref.num); it != doc.cache.end())
-        return it->second;
-
-    if (const auto *x = find(doc, ref.num))
+    if (const auto *x = find(doc, ref.num); x && x->ref().gen == ref.gen)
         return fetch(doc, *x);
 
-    // No xref entry: memoize the failure.
-    return doc.cache.emplace(ref.num, ast::iobj_t{}).first->second;
+    // Missing object or stale generation: return a stable empty-bodied object
+    // without poisoning doc.cache for the live generation of ref.num.
+    static const ast::iobj_t empty{};
+    return empty;
 }
 
 } // namespace ypdf::model

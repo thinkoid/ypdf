@@ -329,4 +329,130 @@ BOOST_AUTO_TEST_CASE(hybrid_bogus_xrefstm_ignored)
     BOOST_TEST(root_num(pdf) == 1);
 }
 
+// Out-of-range xref offsets (negative or past EOF) must not seek out of bounds:
+// fetch() returns an empty-bodied object cleanly.
+BOOST_AUTO_TEST_CASE(out_of_range_xref_offset_rejected)
+{
+    pdf_builder b;
+    b.add(1, "<< /Type /Catalog >>");
+    const std::string pdf = b.finish(2, 1);
+
+    auto doc = ypdf::model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_REQUIRE(bool(doc));
+
+    const ast::xref_t past{ ast::basic_xref_t{ { 98, 0 }, off_t(pdf.size() + 100) } };
+    const ast::xref_t neg{ ast::basic_xref_t{ { 99, 0 }, off_t(-10) } };
+
+    BOOST_TEST(ypdf::model::fetch(*doc, past).body.empty());
+    BOOST_TEST(ypdf::model::fetch(*doc, neg).body.empty());
+}
+
+// Out-of-range ObjStm /First or relative object offset must fail cleanly
+// without advancing past the decoded buffer.
+BOOST_AUTO_TEST_CASE(out_of_range_objstm_offset_rejected)
+{
+    std::string pdf = "%PDF-1.7\n";
+
+    const size_t off1 = pdf.size();
+    pdf += "1 0 obj\n<< /Type /Catalog >>\nendobj\n";
+
+    // Object 4 claims relative offset 9999 past the end of the decoded stream.
+    const std::string pairs = "4 9999 ";
+    const std::string inner = "42";
+    const size_t off2 = pdf.size();
+    pdf += "2 0 obj\n<< /Type /ObjStm /N 1 /First " +
+           std::to_string(pairs.size()) + " /Length " +
+           std::to_string(pairs.size() + inner.size()) + " >>\nstream\n" +
+           pairs + inner + "\nendstream\nendobj\n";
+
+    const size_t off3 = pdf.size();
+    std::string rows;
+    rows += '\x01'; rows += be16(off1); rows += '\x00';
+    rows += '\x01'; rows += be16(off2); rows += '\x00';
+    rows += '\x01'; rows += be16(off3); rows += '\x00';
+    rows += '\x02'; rows += be16(2);    rows += '\x00';
+    pdf += "3 0 obj\n<< /Type /XRef /Size 5 /Root 1 0 R /W [ 1 2 1 ] "
+           "/Index [ 1 4 ] /Length " + std::to_string(rows.size()) +
+           " >>\nstream\n" + rows + "\nendstream\nendobj\nstartxref\n" +
+           std::to_string(off3) + "\n%%EOF\n";
+
+    auto doc = ypdf::model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_REQUIRE(bool(doc));
+
+    BOOST_TEST(ypdf::model::fetch(*doc, ast::ref_t{ 4, 0 }).body.empty());
+}
+
+// Multiple objects packed in one ObjStm: all resolve and the container is
+// decoded/indexed once into doc.objstms.
+BOOST_AUTO_TEST_CASE(objstm_multi_object_cached)
+{
+    std::string pdf = "%PDF-1.7\n";
+
+    const size_t off1 = pdf.size();
+    pdf += "1 0 obj\n<< /Type /Catalog >>\nendobj\n";
+
+    const std::string pairs = "4 0 5 3 ";
+    const std::string inner = "11 22";
+    const size_t off2 = pdf.size();
+    pdf += "2 0 obj\n<< /Type /ObjStm /N 2 /First " +
+           std::to_string(pairs.size()) + " /Length " +
+           std::to_string(pairs.size() + inner.size()) + " >>\nstream\n" +
+           pairs + inner + "\nendstream\nendobj\n";
+
+    const size_t off3 = pdf.size();
+    std::string rows;
+    rows += '\x01'; rows += be16(off1); rows += '\x00';
+    rows += '\x01'; rows += be16(off2); rows += '\x00';
+    rows += '\x01'; rows += be16(off3); rows += '\x00';
+    rows += '\x02'; rows += be16(2);    rows += '\x00';
+    rows += '\x02'; rows += be16(2);    rows += '\x01';
+    pdf += "3 0 obj\n<< /Type /XRef /Size 6 /Root 1 0 R /W [ 1 2 1 ] "
+           "/Index [ 1 5 ] /Length " + std::to_string(rows.size()) +
+           " >>\nstream\n" + rows + "\nendstream\nendobj\nstartxref\n" +
+           std::to_string(off3) + "\n%%EOF\n";
+
+    auto doc = ypdf::model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_REQUIRE(bool(doc));
+
+    const auto &o4 = ypdf::model::fetch(*doc, ast::ref_t{ 4, 0 });
+    const auto &o5 = ypdf::model::fetch(*doc, ast::ref_t{ 5, 0 });
+
+    BOOST_REQUIRE(o4.body.size() == 1u);
+    BOOST_REQUIRE(o5.body.size() == 1u);
+    BOOST_TEST(ast::as< int >(o4.body[0]) == 11);
+    BOOST_TEST(ast::as< int >(o5.body[0]) == 22);
+    BOOST_TEST(doc->objstms.size() == 1u);
+    BOOST_TEST(doc->objstms.count(2) == 1u);
+}
+
+// A stale generation reference must not resolve to the live generation or
+// poison the cache for it.
+BOOST_AUTO_TEST_CASE(stale_generation_rejected)
+{
+    std::string pdf = "%PDF-1.7\n";
+    const size_t off1 = pdf.size();
+    pdf += "1 2 obj\n42\nendobj\n";
+
+    const size_t xo = pdf.size();
+    char e[32];
+    std::snprintf(e, sizeof e, "%010zu 00002 n \n", off1);
+    pdf += "xref\n0 2\n0000000000 65535 f \n";
+    pdf += e;
+    pdf += "trailer\n<< /Size 2 >>\nstartxref\n" + std::to_string(xo) + "\n%%EOF\n";
+
+    auto doc = ypdf::model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_REQUIRE(bool(doc));
+
+    // Stale generation first -- must fail without poisoning cache[1].
+    BOOST_TEST(ypdf::model::fetch(*doc, ast::ref_t{ 1, 0 }).body.empty());
+
+    // Live generation -- must still succeed.
+    const auto &live = ypdf::model::fetch(*doc, ast::ref_t{ 1, 2 });
+    BOOST_REQUIRE(live.body.size() == 1u);
+    BOOST_TEST(ast::as< int >(live.body[0]) == 42);
+
+    // Stale generation after live is cached -- must still fail.
+    BOOST_TEST(ypdf::model::fetch(*doc, ast::ref_t{ 1, 0 }).body.empty());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

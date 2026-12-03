@@ -29,12 +29,24 @@
 
 #include <optional>
 #include <ranges>
+#include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace ypdf::model {
 
 namespace ast = ypdf::parser::ast;
+
+// Decoded payload and parsed header table of a compressed object stream
+// (ObjStm), memoized per container object number in doc_t so fetching N
+// objects from the same container inflates it once rather than N times.
+struct objstm_t
+{
+    std::string decoded;
+    int first = 0;
+    std::vector< std::pair< int, int > > table;
+};
 
 struct doc_t
 {
@@ -42,6 +54,7 @@ struct doc_t
     std::vector< ast::xref_t > xrefs;
     ast::dict_t trailer;
     std::unordered_map< int, ast::iobj_t > cache;
+    std::unordered_map< int, objstm_t > objstms;
 };
 
 // Parse the cross-reference chain over [first, last) into a document, falling
