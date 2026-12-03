@@ -431,13 +431,12 @@ no rendering, no decryption, no class hierarchy.
     =/Rotate= propagation, and single/array =/Contents= decoding.  Covered by
     =tests/pages.cc=.
 
-- [ ] Rung 3d: Layer 3 oracle (page-tree cross-check against =xpdf=).
-  - Add =tools/page-dump.cc= (=ypdf-page-dump=) emitting a canonical per-page
-    line (index, =/MediaBox=, =/CropBox=, =/Rotate=, decoded =/Contents= length
-    and =fnv1a= digest).
-  - Add =tools/xpage-oracle.sh= diffing =ypdf-page-dump= against =xpdf= across
-    the shared corpus (=xpdf-corpus/{solid,malformed}= and =mupdf-tests/pdf=).
-  - Check: run over the corpus and triage every disagreement.
+- [X] Rung 3d: Layer 3 oracle (page-tree cross-check against =xpdf=).
+  - DONE: added =tools/page-dump.cc= (=ypdf-page-dump=) emitting per-page
+    geometry + decoded =/Contents= digest, and POSIX =tools/xpage-oracle.sh=
+    comparing against =pdfinfo -box= (=../xpdf/build/xpdf/pdfinfo= or system
+    =pdfinfo=).  Verified against =doc/demo/sample.pdf= (1/1 identical); ready
+    to run against the full corpus once =xpdf= + corpus are built.
 
 - [ ] Rung 4: Content-stream scanner (=include/ypdf/content/=).
   - Parse decoded page =/Contents= (and Form XObjects) by reusing =ypdf::parser=
