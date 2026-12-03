@@ -91,4 +91,45 @@ BOOST_DATA_TEST_CASE(escape_, data::make (escape_dataset), s, raw)
     BOOST_TEST (attr == raw);
 }
 
+//
+// ast::decode_string decodes literal "(...)" and hex "<...>" lexemes per
+// ISO 32000-1 §7.3.4.2 / §7.3.4.3 while leaving the AST's raw spelling intact.
+//
+static const std::vector< std::tuple< std::string, std::string > >
+decode_dataset {
+    { "()",                          "" },
+    { "(hello)",                     "hello" },
+    { "((nested))",                  "(nested)" },
+    { "(\\n\\r\\t\\b\\f\\(\\)\\\\)", "\n\r\t\b\f()\\" },
+    { "(\\z)",                       "z" },         // unknown escape drops backslash
+    { "(\\1)",                       std::string(1, '\001') },
+    { "(\\12)",                      std::string(1, '\012') },
+    { "(\\101)",                     "A" },
+    { "(\\053a)",                    "+a" },
+    { "(\\400)",                     std::string(1, '\0') }, // high-order overflow ignored
+    { "(a\\\nb)",                    "ab" },        // line continuation LF
+    { "(a\\\rb)",                    "ab" },        // line continuation CR
+    { "(a\\\r\nb)",                  "ab" },        // line continuation CRLF
+    { "(a\rb)",                      "a\nb" },      // unescaped CR -> LF
+    { "(a\r\nb)",                    "a\nb" },      // unescaped CRLF -> LF
+    { "(a\nb)",                      "a\nb" },      // unescaped LF -> LF
+    { "<>",                          "" },
+    { "<48656C6C6F>",                "Hello" },
+    { "<48 65\n6c\t6C 6f>",          "Hello" },     // whitespace ignored
+    { "<4>",                         "@" },         // odd trailing digit -> 0x40
+    { "<415>",                       "AP" },        // 0x41, 0x50
+};
+
+BOOST_DATA_TEST_CASE(decode_, data::make(decode_dataset), raw, expected)
+{
+    using namespace ypdf::parser;
+
+    auto first = raw.begin(), iter = first, last = raw.end();
+
+    ast::string_t attr;
+    error_ctx_t err;
+    BOOST_REQUIRE(ypdf::parser::string_(first, iter, last, attr, err));
+    BOOST_TEST(ast::decode_string(attr) == expected);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

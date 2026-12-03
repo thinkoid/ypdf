@@ -32,76 +32,15 @@ inline uint64_t fnv1a(const char *p, size_t n)
     return h;
 }
 
-inline int hexval(unsigned char c)
-{
-    if ('0' <= c && c <= '9') return c - '0';
-    if ('a' <= c && c <= 'f') return c - 'a' + 10;
-    if ('A' <= c && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
 // Decode a raw PDF string lexeme -- literal "(...)" or hex "<...>" -- to its
 // bytes, re-emit as uppercase hex, matching pdfobjdump.
-inline std::string string_to_hex(const std::string &s)
+inline std::string string_to_hex(const ast::string_t &s)
 {
-    std::string bytes;
-
-    if (!s.empty() && s.front() == '<') {
-        int hi = -1;
-        for (size_t i = 1; i < s.size() && s[i] != '>'; ++i) {
-            int v = hexval((unsigned char)s[i]);
-            if (v < 0)
-                continue;
-            if (hi < 0)
-                hi = v;
-            else {
-                bytes.push_back((char)((hi << 4) | v));
-                hi = -1;
-            }
-        }
-        if (hi >= 0)
-            bytes.push_back((char)(hi << 4));
-    } else {
-        for (size_t i = 1; i + 1 < s.size();) {
-            char c = s[i];
-            if (c != '\\') {
-                bytes.push_back(c);
-                ++i;
-                continue;
-            }
-            if (++i + 1 >= s.size())
-                break;
-            char e = s[i];
-            switch (e) {
-            case 'n': bytes.push_back('\n'); ++i; break;
-            case 'r': bytes.push_back('\r'); ++i; break;
-            case 't': bytes.push_back('\t'); ++i; break;
-            case 'b': bytes.push_back('\b'); ++i; break;
-            case 'f': bytes.push_back('\f'); ++i; break;
-            case '(': bytes.push_back('(');  ++i; break;
-            case ')': bytes.push_back(')');  ++i; break;
-            case '\\': bytes.push_back('\\'); ++i; break;
-            case '\r': ++i; if (i + 1 < s.size() && s[i] == '\n') ++i; break;
-            case '\n': ++i; break;
-            default:
-                if ('0' <= e && e <= '7') {
-                    int v = e - '0';
-                    ++i;
-                    for (int k = 0; k < 2 && i + 1 < s.size() && '0' <= s[i] &&
-                                    s[i] <= '7';
-                         ++k, ++i)
-                        v = v * 8 + (s[i] - '0');
-                    bytes.push_back((char)(v & 0xff));
-                } else {
-                    bytes.push_back(e);
-                    ++i;
-                }
-            }
-        }
-    }
+    const std::string bytes = ast::decode_string(s);
 
     static const char *H = "0123456789ABCDEF";
     std::string        out = "<";
+    out.reserve(bytes.size() * 2 + 2);
     for (unsigned char b : bytes) {
         out += H[b >> 4];
         out += H[b & 0xf];

@@ -382,7 +382,7 @@
     element-type-checked loops in =xrefstm.cc=, removed =range_v3_dep= across
     the build, and updated =README.md=.  Clean configure with zero warnings.
 
-- [-] Clean up library-surface and parser papercuts.
+- [X] Clean up library-surface and parser papercuts.
   - [X] Stop leaking bare =#define ASSERT= from the public header.
     - DONE: removed =#define ASSERT= from =include/ypdf/detail/defs.hh= and
       migrated internal uses to =YPDF_ASSERT=.
@@ -400,34 +400,23 @@
       returning a cached/fetched object, returning a stable empty object without
       poisoning =doc.cache=.  Covered by =stale_generation_rejected= in
       =tests/doc.cc=.
-  - [ ] Reconcile decoded =name_t= vs raw =string_t= representation.
-    - Source: =include/ypdf/parser/name.cc:24-38= vs
-      =include/ypdf/parser/string.cc:13-136=.
-    - Overlaps the existing item under =* AST representation investigations=:
-      either add a clean string-decoding helper/view at the AST or model layer,
-      or decide whether =string_t= carries decoded bytes alongside raw spelling.
-    - Check: unit tests covering escapes, octal, line continuation, and hex
-      strings.
+  - [X] Reconcile decoded =name_t= vs raw =string_t= representation.
+    - DONE: kept =string_t= raw in the AST for lossless dumps/round-trips and
+      promoted =ast::decode_string(const string_t &)= into the library
+      (=include/ypdf/parser/ast/string.hh=, =src/string.cc=).
 
 * Marching orders: diagnostic and traversal rig
 
 Keep ypdf an open-frame diagnostic, traversal, and oracle rig: plain values,
 no rendering, no decryption, no class hierarchy.
 
-- [ ] Rung 3a: AST typed lookup and string decoding.
-  - Add =ast::get_if<T>(dict, key)= and =ast::get_if<T>(obj)= in
-    =include/ypdf/parser/ast/dict.hh= and =obj.hh= (single scan, replacing
-    repeated =has=/=is=/=at= triples).
-  - Promote the raw PDF string decoder from =tools/canonical_dump.hh:45-101=
-    into =ast::decode_string(const string_t &)= (=include/ypdf/parser/ast/string.hh=,
-    =src/string.cc=), covering literal =(...)= escapes, octal =\ddd=, line
-    continuations, unescaped CR/CRLF -> LF normalization (ISO 32000-1 7.3.4.2),
-    and hex =<...>= with ignored whitespace and odd-digit zero padding
-    (7.3.4.3).  Keep =string_t= raw in the AST for lossless dumps.
-  - Reuse both helpers in =tools/canonical_dump.hh=, =src/doc.cc=,
-    =src/decode.cc=, and =include/ypdf/parser/xrefstm.cc=.
-  - Check: unit tests in =tests/string.cc= (escapes, octal, continuations,
-    CR/CRLF, hex, odd hex) + =meson test -C build=.
+- [X] Rung 3a: AST typed lookup and string decoding.
+  - DONE: added =ast::lookup= and =ast::get_if<T>= (=dict.hh=, =obj.hh=,
+    =src/dict.cc=); promoted =ast::decode_string= (=string.hh=, =src/string.cc=)
+    with ISO 32000-1 7.3.4.2 CR/CRLF normalization; adopted across
+    =tools/canonical_dump.hh=, =src/doc.cc=, =src/decode.cc=, =xrefstm.cc=,
+    =iobj.cc=, =xreftbl.cc=, and =parser.cc=.  Covered in =tests/string.cc=
+    and =tests/obj.cc=.
 
 - [ ] Rung 3b: Document reference resolution (=model::resolve=).
   - Add =model::resolve(doc_t &, const ast::obj_t &) -> const ast::obj_t *=
