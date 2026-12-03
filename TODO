@@ -418,15 +418,11 @@ no rendering, no decryption, no class hierarchy.
     =iobj.cc=, =xreftbl.cc=, and =parser.cc=.  Covered in =tests/string.cc=
     and =tests/obj.cc=.
 
-- [ ] Rung 3b: Document reference resolution (=model::resolve=).
-  - Add =model::resolve(doc_t &, const ast::obj_t &) -> const ast::obj_t *=
-    in =include/ypdf/model/doc.hh= / =src/doc.cc=, chasing indirect =ref_t=
-    chains with a visited-ref cycle guard (returning =nullptr= on unresolved,
-    stale-generation, empty-bodied, or cyclic refs).
-  - Add =model::resolve_if<T>(doc_t &, const ast::dict_t &, const char *)= and
-    a stream-pair resolver (=dict_t= + =stream_t= behind a ref or direct object).
-  - Check: unit tests in =tests/doc.cc= (direct value, single ref, chained ref,
-    cycle, dangling ref, stale generation, stream ref) + =meson test -C build=.
+- [X] Rung 3b: Document reference resolution (=model::resolve=).
+  - DONE: added =model::resolve=, =model::resolve_if<T>=, and
+    =model::resolve_stream= (=stream_view_t=) in =include/ypdf/model/doc.hh= /
+    =src/doc.cc= with single-hop fast path and cycle detection.  Covered by
+    =resolve_and_resolve_stream= in =tests/doc.cc=.
 
 - [ ] Rung 3c: Page-tree walker (=include/ypdf/model/pages.hh=).
   - Add plain-value =model::page_t= (page =ref_t=, page dict, effective

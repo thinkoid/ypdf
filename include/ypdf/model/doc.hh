@@ -68,6 +68,48 @@ std::optional< doc_t > load(const char *first, const char *last);
 const ast::iobj_t &fetch(doc_t &, const ast::ref_t &);
 const ast::iobj_t &fetch(doc_t &, const ast::xref_t &);
 
+// Follow any chain of indirect references starting at <obj> (with cycle
+// detection) and return the concrete value, or nullptr if unresolved, cyclic,
+// or empty-bodied.  A direct object is returned as-is.
+const ast::obj_t *resolve(doc_t &, const ast::obj_t &);
+const ast::obj_t *resolve(doc_t &, const ast::dict_t &, const char *);
+const ast::obj_t *resolve(doc_t &, const ast::dict_t &, const ast::name_t &);
+
+template< typename T >
+inline const T *resolve_if(doc_t &doc, const ast::obj_t &obj)
+{
+    if (const ast::obj_t *v = resolve(doc, obj))
+        return ast::get_if< T >(*v);
+    return nullptr;
+}
+
+template< typename T >
+inline const T *resolve_if(doc_t &doc, const ast::dict_t &dict, const char *key)
+{
+    if (const ast::obj_t *v = resolve(doc, dict, key))
+        return ast::get_if< T >(*v);
+    return nullptr;
+}
+
+template< typename T >
+inline const T *resolve_if(doc_t &doc, const ast::dict_t &dict,
+                           const ast::name_t &key)
+{
+    return resolve_if< T >(doc, dict, key.c_str());
+}
+
+// Borrowed view of a resolved indirect stream object (dictionary + raw bytes).
+// Pointers point into doc.cache and stay valid across subsequent fetches.
+struct stream_view_t
+{
+    const ast::dict_t   *dict;
+    const ast::stream_t *data;
+};
+
+// Resolve an indirect reference (or ref chain) to a dict + stream pair.
+std::optional< stream_view_t > resolve_stream(doc_t &, const ast::ref_t &);
+std::optional< stream_view_t > resolve_stream(doc_t &, const ast::obj_t &);
+
 } // namespace ypdf::model
 
 #endif // YPDF_MODEL_DOC_HH

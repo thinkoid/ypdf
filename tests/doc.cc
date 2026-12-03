@@ -455,4 +455,62 @@ BOOST_AUTO_TEST_CASE(stale_generation_rejected)
     BOOST_TEST(ypdf::model::fetch(*doc, ast::ref_t{ 1, 0 }).body.empty());
 }
 
+// model::resolve handles direct values, single refs, chained refs, cycles,
+// dangling refs, and stream-pair resolution.
+BOOST_AUTO_TEST_CASE(resolve_and_resolve_stream)
+{
+    pdf_builder b;
+    b.add(1, "<< /Direct 10 /One 2 0 R /Chain 3 0 R /Cycle 5 0 R /Dead 99 0 R "
+             "/Stm 7 0 R /StmChain 8 0 R >>");
+    b.add(2, "20");
+    b.add(3, "4 0 R");
+    b.add(4, "30");
+    b.add(5, "6 0 R");
+    b.add(6, "5 0 R");
+    b.add(7, "<< /Length 5 >>\nstream\nhello\nendstream");
+    b.add(8, "7 0 R");
+    const std::string pdf = b.finish(9, 1);
+
+    auto doc = ypdf::model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_REQUIRE(bool(doc));
+
+    const auto *root = ypdf::model::resolve_if< ast::dict_t >(
+        *doc, doc->trailer, "/Root");
+    BOOST_REQUIRE(root != nullptr);
+
+    const int *direct = ypdf::model::resolve_if< int >(*doc, *root, "/Direct");
+    BOOST_REQUIRE(direct != nullptr);
+    BOOST_TEST(*direct == 10);
+
+    const int *one = ypdf::model::resolve_if< int >(*doc, *root, "/One");
+    BOOST_REQUIRE(one != nullptr);
+    BOOST_TEST(*one == 20);
+
+    const int *chain = ypdf::model::resolve_if< int >(*doc, *root, "/Chain");
+    BOOST_REQUIRE(chain != nullptr);
+    BOOST_TEST(*chain == 30);
+
+    // Cycle and dangling ref must terminate and return nullptr.
+    BOOST_TEST(ypdf::model::resolve(*doc, *root, "/Cycle") == nullptr);
+    BOOST_TEST(ypdf::model::resolve(*doc, *root, "/Dead") == nullptr);
+    BOOST_TEST(ypdf::model::resolve(*doc, *root, "/Missing") == nullptr);
+
+    // Wrong target type -> nullptr.
+    BOOST_TEST(ypdf::model::resolve_if< ast::name_t >(*doc, *root, "/One") == nullptr);
+
+    // Stream resolution (direct ref and chained ref).
+    const auto s1 = ypdf::model::resolve_stream(*doc, ast::at(*root, "/Stm"));
+    BOOST_REQUIRE(s1.has_value());
+    BOOST_TEST(std::string(s1->data->begin(), s1->data->end()) == "hello");
+
+    const auto s2 = ypdf::model::resolve_stream(*doc, ast::at(*root, "/StmChain"));
+    BOOST_REQUIRE(s2.has_value());
+    BOOST_TEST(s2->dict == s1->dict);
+    BOOST_TEST(s2->data == s1->data);
+
+    // Non-stream object and cycle fail cleanly.
+    BOOST_TEST(!ypdf::model::resolve_stream(*doc, ast::at(*root, "/One")).has_value());
+    BOOST_TEST(!ypdf::model::resolve_stream(*doc, ast::at(*root, "/Cycle")).has_value());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

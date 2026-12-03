@@ -457,4 +457,91 @@ fetch(doc_t &doc, const ast::ref_t &ref)
     return empty;
 }
 
+const ast::obj_t *
+resolve(doc_t &doc, const ast::obj_t &obj)
+{
+    const auto *r = ast::get_if< ast::ref_t >(obj);
+    if (!r)
+        return &obj;
+
+    const ast::iobj_t &first_io = fetch(doc, *r);
+    if (first_io.body.empty())
+        return nullptr;
+
+    const ast::obj_t *cur = &first_io.body[0];
+    const auto *next = ast::get_if< ast::ref_t >(*cur);
+    if (!next)
+        return cur; // fast path: single-hop ref, no allocation
+
+    std::vector< int > seen{ r->num };
+
+    while (next) {
+        if (std::find(seen.begin(), seen.end(), next->num) != seen.end())
+            return nullptr; // reference cycle
+
+        seen.push_back(next->num);
+
+        const ast::iobj_t &io = fetch(doc, *next);
+        if (io.body.empty())
+            return nullptr;
+
+        cur = &io.body[0];
+        next = ast::get_if< ast::ref_t >(*cur);
+    }
+
+    return cur;
+}
+
+const ast::obj_t *
+resolve(doc_t &doc, const ast::dict_t &dict, const char *key)
+{
+    if (const ast::obj_t *v = ast::lookup(dict, key))
+        return resolve(doc, *v);
+    return nullptr;
+}
+
+const ast::obj_t *
+resolve(doc_t &doc, const ast::dict_t &dict, const ast::name_t &key)
+{
+    return resolve(doc, dict, key.c_str());
+}
+
+std::optional< stream_view_t >
+resolve_stream(doc_t &doc, const ast::ref_t &ref)
+{
+    std::vector< int > seen;
+    ast::ref_t cur = ref;
+
+    for (;;) {
+        if (std::find(seen.begin(), seen.end(), cur.num) != seen.end())
+            return std::nullopt;
+        seen.push_back(cur.num);
+
+        const ast::iobj_t &io = fetch(doc, cur);
+        if (io.body.size() == 2) {
+            const auto *d = ast::get_if< ast::dict_t >(io.body[0]);
+            const auto *s = ast::get_if< ast::stream_t >(io.body[1]);
+            if (d && s)
+                return stream_view_t{ d, s };
+            return std::nullopt;
+        }
+
+        if (io.body.size() == 1)
+            if (const auto *next = ast::get_if< ast::ref_t >(io.body[0])) {
+                cur = *next;
+                continue;
+            }
+
+        return std::nullopt;
+    }
+}
+
+std::optional< stream_view_t >
+resolve_stream(doc_t &doc, const ast::obj_t &obj)
+{
+    if (const auto *r = ast::get_if< ast::ref_t >(obj))
+        return resolve_stream(doc, *r);
+    return std::nullopt;
+}
+
 } // namespace ypdf::model
