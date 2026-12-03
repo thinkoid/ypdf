@@ -35,7 +35,7 @@ inline void copy_escaped(Iterator iter, Iterator last, OutputIterator out)
     char buf[8];
 
     for (; iter != last; ++iter) {
-        if (std::isprint(*iter)) {
+        if (std::isprint((unsigned char)*iter)) {
             buf[0] = *iter;
             buf[1] = 0;
         } else {
@@ -58,10 +58,10 @@ inline Iterator copy_cropped(Iterator iter, Iterator last, size_t nmax, int wher
                              OutputIterator     out,
                              const std::string &ellipsis = "[...]")
 {
-    ASSERT(nmax > ellipsis.size() + 2);
+    YPDF_ASSERT(nmax > ellipsis.size() + 2);
 
     const auto n = std::distance(iter, last);
-    ASSERT(n >= 0);
+    YPDF_ASSERT(n >= 0);
 
     if (size_t(n) > nmax) {
         auto left = iter, right = iter;

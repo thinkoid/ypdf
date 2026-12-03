@@ -128,7 +128,7 @@ bool xrefs(Iterator first, Iterator &iter, Iterator last,
 
     int c = 0;
 
-    for (; iter != last && std::isdigit(*iter); ++c, SKIP) {
+    for (; iter != last && std::isdigit((unsigned char)*iter); ++c, SKIP) {
         std::vector< ast::xref_t > subsection;
 
         if (!detail::xrefs(first, iter, last, subsection, err))
@@ -153,7 +153,7 @@ bool xrefs_section(Iterator first, Iterator &iter, Iterator last,
 
     using namespace parser;
 
-    if (std::isdigit(*iter))
+    if (std::isdigit((unsigned char)*iter))
         return xrefstm(first, iter, last, attr, trailer_, err);
     else if ('x' == *iter)
         return xreftbl(first, iter, last, attr, trailer_, err);
