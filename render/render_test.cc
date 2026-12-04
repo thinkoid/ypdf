@@ -390,4 +390,212 @@ BOOST_AUTO_TEST_CASE(optional_content_default_off_hidden)
     BOOST_TEST(txt.text.find("Hidden") == std::string::npos);
 }
 
+// Annotation appearances (/Annots -> /AP /N, stateful /AS, and /F Hidden flag)
+// plus text extraction from annotation appearance streams.
+BOOST_AUTO_TEST_CASE(annotation_appearances_and_hidden_flags)
+{
+    const std::string ap_blue =
+        "0 0 1 rg 0 0 10 10 re f "
+        "BT /F1 8 Tf 1 2 Td (Signed) Tj ET";
+    const std::string ap_green = "0 1 0 rg 0 0 10 10 re f";
+    const std::string ap_red   = "1 0 0 rg 0 0 10 10 re f";
+
+    pdf_builder b;
+    b.add(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    b.add(2, "<< /Type /Pages /Kids [ 3 0 R ] /Count 1 /MediaBox [ 0 0 100 100 ] >>");
+    b.add(3, "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 10 0 R >> >> "
+             "/Annots [ 4 0 R 5 0 R 6 0 R ] >>");
+    // Direct /AP /N appearance mapped from BBox [0 0 10 10] onto Rect [0 0 33 100].
+    b.add(4, "<< /Type /Annot /Subtype /Widget /Rect [ 0 0 33 100 ] "
+             "/AP << /N 7 0 R >> >>");
+    // Stateful /AP /N subdict selecting /Yes via /AS onto Rect [33 0 66 100].
+    b.add(5, "<< /Type /Annot /Subtype /Widget /Rect [ 33 0 66 100 ] "
+             "/AS /Yes /AP << /N << /Yes 8 0 R /Off 9 0 R >> >> >>");
+    // Hidden annotation (/F 2) onto Rect [66 0 100 100] -- must not paint.
+    b.add(6, "<< /Type /Annot /Subtype /Stamp /F 2 /Rect [ 66 0 100 100 ] "
+             "/AP << /N 9 0 R >> >>");
+    b.add(7, "<< /Type /XObject /Subtype /Form /BBox [ 0 0 10 10 ] "
+             "/Length " + std::to_string(ap_blue.size()) + " >>\nstream\n" +
+             ap_blue + "\nendstream");
+    b.add(8, "<< /Type /XObject /Subtype /Form /BBox [ 0 0 10 10 ] "
+             "/Length " + std::to_string(ap_green.size()) + " >>\nstream\n" +
+             ap_green + "\nendstream");
+    b.add(9, "<< /Type /XObject /Subtype /Form /BBox [ 0 0 10 10 ] "
+             "/Length " + std::to_string(ap_red.size()) + " >>\nstream\n" +
+             ap_red + "\nendstream");
+    b.add(10, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+    const std::string pdf = b.finish(11, 1);
+
+    auto doc = model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_REQUIRE(bool(doc));
+
+    const auto ps = model::pages(*doc);
+    BOOST_REQUIRE(ps.size() == 1u);
+
+    render::options_t opts;
+    opts.dpi = 72.0;
+    const auto s = render::render_page(*doc, ps[0], opts);
+    BOOST_REQUIRE(s.width == 100 && s.height == 100);
+
+    // Left third: blue (sample top-left away from text); middle: green; right: white (hidden).
+    BOOST_TEST(s.pixels[10 * 100 + 15] == 0xff0000ffu);
+    BOOST_TEST(s.pixels[50 * 100 + 50] == 0xff00ff00u);
+    BOOST_TEST(s.pixels[50 * 100 + 85] == 0xffffffffu);
+
+    // Form field text in /AP /N is extracted and searchable.
+    render::font_cache_t fc;
+    const auto txt = render::extract_page_text(*doc, ps[0], fc);
+    BOOST_TEST(txt.text.find("Signed") != std::string::npos);
+}
+
+// ExtGState /BM (/Multiply) and /SMask (/Luminosity Form XObject).
+BOOST_AUTO_TEST_CASE(extgstate_blend_mode_and_smask)
+{
+    // Top half (PDF y=50..100 -> Cairo y=0..50): yellow fill + cyan /Multiply -> green.
+    // Bottom half (PDF y=0..50 -> Cairo y=50..100): red fill through luminosity
+    //   SMask (left half white=opaque, right half black=transparent) -> red | white.
+    const std::string page_ops =
+        "q 1 1 0 rg 0 50 100 50 re f "
+        "/GSBM gs 0 1 1 rg 0 50 100 50 re f Q "
+        "q /GSSM gs 1 0 0 rg 0 0 100 50 re f Q";
+    const std::string sm_ops =
+        "1 g 0 0 50 50 re f "
+        "0 g 50 0 50 50 re f";
+
+    pdf_builder b;
+    b.add(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    b.add(2, "<< /Type /Pages /Kids [ 3 0 R ] /Count 1 /MediaBox [ 0 0 100 100 ] >>");
+    b.add(3, "<< /Type /Page /Parent 2 0 R /Resources << /ExtGState << "
+             "/GSBM 5 0 R /GSSM 6 0 R >> >> /Contents 4 0 R >>");
+    b.add(4, "<< /Length " + std::to_string(page_ops.size()) + " >>\nstream\n" +
+             page_ops + "\nendstream");
+    b.add(5, "<< /Type /ExtGState /BM /Multiply >>");
+    b.add(6, "<< /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G 7 0 R >> >>");
+    b.add(7, "<< /Type /XObject /Subtype /Form /BBox [ 0 0 100 50 ] "
+             "/Length " + std::to_string(sm_ops.size()) + " >>\nstream\n" +
+             sm_ops + "\nendstream");
+    const std::string pdf = b.finish(8, 1);
+
+    auto doc = model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_REQUIRE(bool(doc));
+
+    render::options_t opts;
+    opts.dpi = 72.0;
+    const auto s = render::render_page(*doc, model::pages(*doc)[0], opts);
+    BOOST_REQUIRE(s.width == 100 && s.height == 100);
+
+    // Top half: yellow * cyan = pure green.
+    BOOST_TEST(s.pixels[25 * 100 + 50] == 0xff00ff00u);
+    // Bottom-left: masked with white (opaque) -> pure red.
+    BOOST_TEST(s.pixels[75 * 100 + 25] == 0xffff0000u);
+    // Bottom-right: masked with black (transparent) -> white background shows through.
+    BOOST_TEST(s.pixels[75 * 100 + 75] == 0xffffffffu);
+}
+
+// Linear shading (sh, ShadingType 2) + named /Separation color space with both
+// Type 2 exponential and Type 4 PostScript calculator tint transforms.
+BOOST_AUTO_TEST_CASE(shading_and_separation_colorspace)
+{
+    // Top half (Cairo y=0..50): linear gradient from red (x=0) to blue (x=100).
+    // Bottom-left (Cairo y=50..100, x=0..50): /SpotRed (Type 2) at tint 1.0 -> red.
+    // Bottom-right (Cairo y=50..100, x=50..100): /SpotGreen (Type 4) at tint 1.0 -> green.
+    const std::string ops =
+        "q 0 50 100 50 re W n /Sh1 sh Q "
+        "q /SpotRed cs 1 scn 0 0 50 50 re f Q "
+        "q /SpotGreen cs 1 scn 50 0 50 50 re f Q";
+    // Exact PS tint transform: t -> (1 - t, 1, 1 - t) so t=0 white, t=1 pure green.
+    const std::string ps_green = "{ 1 exch sub dup 1 exch }";
+
+    pdf_builder b;
+    b.add(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    b.add(2, "<< /Type /Pages /Kids [ 3 0 R ] /Count 1 /MediaBox [ 0 0 100 100 ] >>");
+    b.add(3, "<< /Type /Page /Parent 2 0 R /Resources << "
+             "/Shading << /Sh1 5 0 R >> "
+             "/ColorSpace << /SpotRed 6 0 R /SpotGreen 7 0 R >> >> /Contents 4 0 R >>");
+    b.add(4, "<< /Length " + std::to_string(ops.size()) + " >>\nstream\n" + ops + "\nendstream");
+    b.add(5, "<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [ 0 50 100 50 ] "
+             "/Extend [ true true ] "
+             "/Function << /FunctionType 2 /Domain [ 0 1 ] /C0 [ 1 0 0 ] /C1 [ 0 0 1 ] /N 1 >> >>");
+    b.add(6, "[ /Separation /SpotRed /DeviceRGB "
+             "<< /FunctionType 2 /Domain [ 0 1 ] /C0 [ 1 1 1 ] /C1 [ 1 0 0 ] /N 1 >> ]");
+    b.add(7, "[ /Separation /SpotGreen /DeviceRGB 8 0 R ]");
+    b.add(8, "<< /FunctionType 4 /Domain [ 0 1 ] /Range [ 0 1 0 1 0 1 ] "
+             "/Length " + std::to_string(ps_green.size()) + " >>\nstream\n" +
+             ps_green + "\nendstream");
+    const std::string pdf = b.finish(9, 1);
+
+    auto doc = model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_REQUIRE(bool(doc));
+
+    render::options_t opts;
+    opts.dpi = 72.0;
+    const auto s = render::render_page(*doc, model::pages(*doc)[0], opts);
+    BOOST_REQUIRE(s.width == 100 && s.height == 100);
+
+    // Linear gradient: left ~ red, middle ~ purple (R~128, G=0, B~128), right ~ blue.
+    const uint32_t left = s.pixels[25 * 100 + 2];
+    const uint32_t mid  = s.pixels[25 * 100 + 50];
+    const uint32_t rgt  = s.pixels[25 * 100 + 98];
+    BOOST_TEST(((left >> 16) & 0xffu) > 230u);
+    BOOST_TEST((left & 0xffu) < 25u);
+    BOOST_TEST(((mid >> 16) & 0xffu) > 100u);
+    BOOST_TEST(((mid >> 16) & 0xffu) < 155u);
+    BOOST_TEST((mid & 0xffu) > 100u);
+    BOOST_TEST((mid & 0xffu) < 155u);
+    BOOST_TEST(((rgt >> 16) & 0xffu) < 25u);
+    BOOST_TEST((rgt & 0xffu) > 230u);
+
+    // /Separation spot colors: bottom-left = red, bottom-right = green.
+    BOOST_TEST(s.pixels[75 * 100 + 25] == 0xffff0000u);
+    BOOST_TEST(s.pixels[75 * 100 + 75] == 0xff00ff00u);
+}
+
+// Document outline (/Outlines, nested + UTF-16BE title + named destination via
+// /Names /Dests) and internal /Link annotations.
+BOOST_AUTO_TEST_CASE(outline_and_internal_links)
+{
+    pdf_builder b;
+    b.add(1, "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R "
+             "/Names << /Dests << /Names [ (sec3) [ 5 0 R /Fit ] ] >> >> >>");
+    b.add(2, "<< /Type /Pages /Kids [ 3 0 R 4 0 R 5 0 R ] /Count 3 /MediaBox [ 0 0 100 100 ] >>");
+    b.add(3, "<< /Type /Page /Parent 2 0 R /Annots [ 10 0 R ] >>");
+    b.add(4, "<< /Type /Page /Parent 2 0 R >>");
+    b.add(5, "<< /Type /Page /Parent 2 0 R >>");
+    b.add(6, "<< /Type /Outlines /First 7 0 R /Last 9 0 R >>");
+    b.add(7, "<< /Title (Intro) /Parent 6 0 R /Next 9 0 R /First 8 0 R /Last 8 0 R "
+             "/Dest [ 3 0 R /Fit ] >>");
+    // UTF-16BE "Ch 2"
+    b.add(8, "<< /Title <FEFF0043006800200032> /Parent 7 0 R /Dest [ 4 0 R /Fit ] >>");
+    b.add(9, "<< /Title (Section 3) /Parent 6 0 R /A << /S /GoTo /D (sec3) >> >>");
+    b.add(10, "<< /Type /Annot /Subtype /Link /Rect [ 10 20 80 40 ] "
+              "/A << /S /GoTo /D (sec3) >> >>");
+    const std::string pdf = b.finish(11, 1);
+
+    auto doc = model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_REQUIRE(bool(doc));
+
+    const auto ps = model::pages(*doc);
+    BOOST_REQUIRE(ps.size() == 3u);
+
+    const auto toc = render::extract_outline(*doc, ps);
+    BOOST_REQUIRE(toc.size() == 3u);
+    BOOST_TEST(toc[0].title == "Intro");
+    BOOST_TEST(toc[0].depth == 0);
+    BOOST_TEST(toc[0].page_idx == 0);
+    BOOST_TEST(toc[1].title == "Ch 2");
+    BOOST_TEST(toc[1].depth == 1);
+    BOOST_TEST(toc[1].page_idx == 1);
+    BOOST_TEST(toc[2].title == "Section 3");
+    BOOST_TEST(toc[2].depth == 0);
+    BOOST_TEST(toc[2].page_idx == 2);
+
+    const auto links = render::extract_page_links(*doc, ps[0], ps);
+    BOOST_REQUIRE(links.size() == 1u);
+    BOOST_TEST(links[0].page_idx == 2);
+    BOOST_TEST(links[0].rect.x1 == 10.0);
+    BOOST_TEST(links[0].rect.y1 == 20.0);
+    BOOST_TEST(links[0].rect.x2 == 80.0);
+    BOOST_TEST(links[0].rect.y2 == 40.0);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

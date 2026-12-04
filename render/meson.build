@@ -1,7 +1,7 @@
 render_includes = include_directories('.')
 
 libypdf_render = static_library(
-    'ypdf-render', [ 'font.cc', 'image.cc', 'render.cc' ],
+    'ypdf-render', [ 'font.cc', 'func.cc', 'image.cc', 'render.cc' ],
     include_directories : [ includes, render_includes ],
     link_with : libypdf,
     dependencies : [ boost_deps, libturbojpeg_dep, libjpeg_dep,

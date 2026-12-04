@@ -64,6 +64,19 @@ struct search_hit_t
     std::vector< model::rect_t > rects; // merged per-line PDF user-space boxes
 };
 
+struct outline_item_t
+{
+    std::string title;
+    int         page_idx = -1; // 0-based target page, or -1 if unresolved
+    int         depth    = 0;  // nesting level (0 = top-level)
+};
+
+struct link_t
+{
+    model::rect_t rect{};       // PDF user-space bounding box
+    int           page_idx = 0; // 0-based target page
+};
+
 // Render <page> from <doc> into an ARGB32 surface.  Pass a session-scoped
 // <fonts> cache to avoid reloading fonts across page turns, and optional
 // <highlights> to overlay translucent search match boxes in PDF user space.
@@ -82,6 +95,16 @@ page_text_t extract_page_text(model::doc_t &doc, const model::page_t &page,
 std::vector< search_hit_t >
 search_document(model::doc_t &doc, const std::vector< model::page_t > &pages,
                 font_cache_t &fonts, const std::string &query);
+
+// Extract flattened document outline (/Root -> /Outlines) with resolved
+// 0-based target page indices.
+std::vector< outline_item_t >
+extract_outline(model::doc_t &doc, const std::vector< model::page_t > &pages);
+
+// Extract clickable internal page links (/Annots with /Subtype /Link) on <page>.
+std::vector< link_t >
+extract_page_links(model::doc_t &doc, const model::page_t &page,
+                   const std::vector< model::page_t > &pages);
 
 // Write a rendered ARGB32 surface to a PNG file.
 bool write_png(const surface_t &surf, const char *path);
