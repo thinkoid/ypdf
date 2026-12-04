@@ -7,6 +7,10 @@
 
 #include <ypdf/parser.hh>
 #include <ypdf/stream.hh>
+#include <ypdf/stream/decode.hh>
+#include <ypdf/model/doc.hh>
+#include <ypdf/model/pages.hh>
+#include <ypdf/content/parse.hh>
 
 namespace ypdf { }
 
