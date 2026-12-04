@@ -18,6 +18,7 @@
 //   Middle/Right-drag      : drag-pan page
 //   Ctrl-O / Ctrl-I        : jump backward / forward in jump history
 //   a / s / + / - / 0      : fit-page / fit-width / zoom in / out / 100%
+//   d                      : toggle 1-up / 2-up side-by-side layout
 //   r / R                  : rotate +90 / -90 degrees
 //   :                      : command bar (:N jump to page, :q quit)
 //   / / ? / n / N          : vim forward/backward search & next/prev match
@@ -32,6 +33,7 @@
 #include <cairo/cairo.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -48,6 +50,7 @@ namespace {
 
 constexpr int kStatusHeight = 24;
 constexpr int kMargin       = 12;
+constexpr int kSpreadGap    = 10;
 
 enum class fit_mode_t { page, width, manual };
 enum class input_mode_t { normal, command, search_fwd, search_bwd };
@@ -70,6 +73,7 @@ struct viewer_t
     SDL_Window   *win = nullptr;
     SDL_Renderer *ren = nullptr;
     SDL_Texture  *page_tex   = nullptr;
+    SDL_Texture  *right_tex  = nullptr;
     SDL_Texture  *status_tex = nullptr;
     SDL_Texture  *toc_tex    = nullptr;
     SDL_Cursor   *cur_arrow  = nullptr;
@@ -77,15 +81,20 @@ struct viewer_t
     SDL_Cursor   *cur_move   = nullptr;
     int           cursor_kind = 0; // 0=arrow, 1=hand, 2=move
 
-    int page_idx     = 0;
-    int extra_rotate = 0;
-    fit_mode_t fit   = fit_mode_t::page;
-    double manual_dpi = 150.0;
-    double cur_dpi    = 150.0;
+    int page_idx       = 0;
+    int right_page_idx = -1;
+    bool dual_page     = false;
+    int extra_rotate   = 0;
+    fit_mode_t fit     = fit_mode_t::page;
+    double manual_dpi  = 150.0;
+    double cur_dpi     = 150.0;
 
+    int left_w = 0, left_h = 0;
+    int right_w = 0, right_h = 0;
     int surf_w = 0, surf_h = 0;
     int scroll_x = 0, scroll_y = 0;
     bool pending_scroll_bottom = false;
+    int  pending_focus_page    = -1;
     std::optional< model::rect_t > pending_focus_rect;
 
     input_mode_t mode = input_mode_t::normal;
@@ -108,6 +117,7 @@ struct viewer_t
     int                                 toc_scroll = 0;
     int                                 toc_w = 0, toc_h = 0;
     std::vector< render::link_t >       page_links;
+    std::vector< render::link_t >       right_links;
     std::vector< int >                  jump_hist;
     int                                 jump_pos = -1;
 
@@ -116,13 +126,14 @@ struct viewer_t
     render::page_text_t page_text;
     bool                selecting = false;
     bool                sel_dragged = false;
+    int                 sel_page_idx = -1;
     int                 sel_down_rx = 0, sel_down_ry = 0;
     int                 sel_anchor_g = -1;
     int                 sel_end_g    = -1;
     bool                panning = false;
     int                 pan_last_rx = 0, pan_last_ry = 0;
 
-    // 5-page LRU rendered-surface cache + idle adjacent-page prefetch.
+    // 8-page LRU rendered-surface cache + idle adjacent-page prefetch.
     struct cache_entry_t
     {
         int                           page_idx = -1;
@@ -132,7 +143,7 @@ struct viewer_t
         std::vector< render::link_t > links;
         uint64_t                      stamp    = 0;
     };
-    static constexpr size_t      kMaxPageCache = 5;
+    static constexpr size_t      kMaxPageCache = 8;
     std::vector< cache_entry_t > page_cache;
     uint64_t                     cache_clock = 0;
 
@@ -150,6 +161,7 @@ struct viewer_t
     ~viewer_t()
     {
         if (page_tex) SDL_DestroyTexture(page_tex);
+        if (right_tex) SDL_DestroyTexture(right_tex);
         if (status_tex) SDL_DestroyTexture(status_tex);
         if (toc_tex) SDL_DestroyTexture(toc_tex);
         if (cur_arrow) SDL_FreeCursor(cur_arrow);
@@ -203,26 +215,51 @@ struct viewer_t
         vh = std::max(1, vh - kStatusHeight);
     }
 
-    double compute_dpi() const
+    int spread_start(int idx) const
+    {
+        const int clamped = std::clamp(idx, 0, int(pages.size()) - 1);
+        return dual_page ? (clamped & ~1) : clamped;
+    }
+
+    int spread_step() const { return dual_page ? 2 : 1; }
+
+    bool page_points(int pidx, double &pw, double &ph) const
+    {
+        if (pidx < 0 || pidx >= int(pages.size()))
+            return false;
+        const auto &p = pages[size_t(pidx)];
+        const auto box = model::effective_crop_box(p);
+        if (!box)
+            return false;
+        const int rot = (((p.rotate + extra_rotate) % 360) + 360) % 360;
+        const bool swapped = (rot == 90 || rot == 270);
+        pw = swapped ? (box->y2 - box->y1) : (box->x2 - box->x1);
+        ph = swapped ? (box->x2 - box->x1) : (box->y2 - box->y1);
+        return pw > 0.0 && ph > 0.0;
+    }
+
+    double compute_dpi_for_spread(int left_idx) const
     {
         if (fit == fit_mode_t::manual)
             return manual_dpi;
 
-        const auto &p = pages[size_t(page_idx)];
-        const auto box = model::effective_crop_box(p);
-        if (!box)
+        double pw = 0.0, ph = 0.0;
+        if (!page_points(left_idx, pw, ph))
             return 150.0;
 
-        const int rot = (((p.rotate + extra_rotate) % 360) + 360) % 360;
-        const bool swapped = (rot == 90 || rot == 270);
-        const double pw = swapped ? (box->y2 - box->y1) : (box->x2 - box->x1);
-        const double ph = swapped ? (box->x2 - box->x1) : (box->y2 - box->y1);
-        if (pw <= 0.0 || ph <= 0.0)
-            return 150.0;
+        bool has_right = false;
+        if (dual_page && left_idx + 1 < int(pages.size())) {
+            double rpw = 0.0, rph = 0.0;
+            if (page_points(left_idx + 1, rpw, rph)) {
+                pw += rpw;
+                ph = std::max(ph, rph);
+                has_right = true;
+            }
+        }
 
         int vw = 1, vh = 1;
         viewport_size(vw, vh);
-        const double avail_w = std::max(64.0, double(vw - 2 * kMargin));
+        const double avail_w = std::max(64.0, double(vw - 2 * kMargin - (has_right ? kSpreadGap : 0)));
         const double avail_h = std::max(64.0, double(vh - 2 * kMargin));
 
         const double scale_w = avail_w / pw;
@@ -233,18 +270,18 @@ struct viewer_t
         return std::clamp(scale * 72.0, 18.0, 600.0);
     }
 
+    double compute_dpi() const { return compute_dpi_for_spread(page_idx); }
+
     int estimated_max_y() const
     {
-        const auto &p = pages[size_t(page_idx)];
-        const auto box = model::effective_crop_box(p);
-        if (!box)
+        double pw = 0.0, ph = 0.0;
+        if (!page_points(page_idx, pw, ph))
             return 0;
-
-        const int rot = (((p.rotate + extra_rotate) % 360) + 360) % 360;
-        const bool swapped = (rot == 90 || rot == 270);
-        const double ph = swapped ? (box->x2 - box->x1) : (box->y2 - box->y1);
-        if (ph <= 0.0)
-            return 0;
+        if (dual_page && page_idx + 1 < int(pages.size())) {
+            double rpw = 0.0, rph = 0.0;
+            if (page_points(page_idx + 1, rpw, rph))
+                ph = std::max(ph, rph);
+        }
 
         const int h = std::max(1, int(std::lround(ph * (compute_dpi() / 72.0))));
         int vw = 1, vh = 1;
@@ -263,9 +300,11 @@ struct viewer_t
         scroll_y = std::clamp(scroll_y, 0, max_y);
     }
 
-    bool pdf_to_surface(double px, double py, double &sx, double &sy) const
+    bool pdf_to_surface_for(int pidx, double px, double py, double &sx, double &sy) const
     {
-        const auto &p = pages[size_t(page_idx)];
+        if (pidx < 0 || pidx >= int(pages.size()))
+            return false;
+        const auto &p = pages[size_t(pidx)];
         const auto box = model::effective_crop_box(p);
         if (!box)
             return false;
@@ -292,9 +331,11 @@ struct viewer_t
         return true;
     }
 
-    bool surface_to_pdf(double sx, double sy, double &px, double &py) const
+    bool surface_to_pdf_for(int pidx, double sx, double sy, double &px, double &py) const
     {
-        const auto &p = pages[size_t(page_idx)];
+        if (pidx < 0 || pidx >= int(pages.size()))
+            return false;
+        const auto &p = pages[size_t(pidx)];
         const auto box = model::effective_crop_box(p);
         if (!box)
             return false;
@@ -330,6 +371,40 @@ struct viewer_t
         oy = (surf_h + 2 * kMargin <= vh) ? (vh - surf_h) / 2 : (kMargin - scroll_y);
     }
 
+    bool page_rect_in_renderer(int pidx, int &rx, int &ry, int &rw, int &rh) const
+    {
+        int ox = 0, oy = 0;
+        page_origin(ox, oy);
+        if (pidx == page_idx && left_w > 0 && left_h > 0) {
+            rx = ox;
+            ry = oy + (surf_h - left_h) / 2;
+            rw = left_w;
+            rh = left_h;
+            return true;
+        }
+        if (pidx == right_page_idx && right_page_idx >= 0 && right_w > 0 && right_h > 0) {
+            rx = ox + left_w + kSpreadGap;
+            ry = oy + (surf_h - right_h) / 2;
+            rw = right_w;
+            rh = right_h;
+            return true;
+        }
+        return false;
+    }
+
+    int page_at_renderer(int rx, int ry) const
+    {
+        int px = 0, py = 0, pw = 0, ph = 0;
+        if (page_rect_in_renderer(page_idx, px, py, pw, ph) &&
+            rx >= px && rx < px + pw && ry >= py && ry < py + ph)
+            return page_idx;
+        if (right_page_idx >= 0 &&
+            page_rect_in_renderer(right_page_idx, px, py, pw, ph) &&
+            rx >= px && rx < px + pw && ry >= py && ry < py + ph)
+            return right_page_idx;
+        return -1;
+    }
+
     void window_to_renderer(int wx, int wy, int &rx, int &ry) const
     {
         int ww = 1, wh = 1, rw = 1, rh = 1;
@@ -341,20 +416,23 @@ struct viewer_t
 
     int link_at_window_pos(int wx, int wy) const
     {
-        if (toc_open || page_links.empty() || surf_w <= 0 || surf_h <= 0)
+        if (toc_open || surf_w <= 0 || surf_h <= 0)
             return -1;
         int rx = 0, ry = 0;
         window_to_renderer(wx, wy, rx, ry);
-        int ox = 0, oy = 0;
-        page_origin(ox, oy);
-        const double sx = double(rx - ox);
-        const double sy = double(ry - oy);
-        if (sx < 0.0 || sy < 0.0 || sx > double(surf_w) || sy > double(surf_h))
+        const int pidx = page_at_renderer(rx, ry);
+        if (pidx < 0)
+            return -1;
+        const auto &links = (pidx == right_page_idx) ? right_links : page_links;
+        if (links.empty())
+            return -1;
+        int ox = 0, oy = 0, pw = 0, ph = 0;
+        if (!page_rect_in_renderer(pidx, ox, oy, pw, ph))
             return -1;
         double px = 0.0, py = 0.0;
-        if (!surface_to_pdf(sx, sy, px, py))
+        if (!surface_to_pdf_for(pidx, double(rx - ox), double(ry - oy), px, py))
             return -1;
-        for (const auto &lnk : page_links) {
+        for (const auto &lnk : links) {
             if (px >= lnk.rect.x1 && px <= lnk.rect.x2 &&
                 py >= lnk.rect.y1 && py <= lnk.rect.y2)
                 return lnk.page_idx;
@@ -379,40 +457,46 @@ struct viewer_t
         set_cursor_kind(on ? 1 : 0);
     }
 
-    void ensure_page_text()
+    void ensure_page_text(int pidx)
     {
-        if (page_text_idx == page_idx)
+        if (pidx < 0 || pidx >= int(pages.size()))
             return;
-        page_text = render::extract_page_text(doc, pages[size_t(page_idx)], fonts);
-        page_text_idx = page_idx;
+        if (page_text_idx == pidx)
+            return;
+        page_text = render::extract_page_text(doc, pages[size_t(pidx)], fonts);
+        page_text_idx = pidx;
     }
 
     void clear_selection()
     {
         selecting = false;
         sel_dragged = false;
+        sel_page_idx = -1;
         sel_anchor_g = -1;
         sel_end_g = -1;
     }
 
     bool has_selection() const
     {
-        return sel_anchor_g >= 0 && sel_end_g >= 0 &&
-               page_text_idx == page_idx && !page_text.glyphs.empty();
+        return sel_page_idx >= 0 &&
+               (sel_page_idx == page_idx || sel_page_idx == right_page_idx) &&
+               sel_anchor_g >= 0 && sel_end_g >= 0 &&
+               page_text_idx == sel_page_idx && !page_text.glyphs.empty();
     }
 
-    int nearest_glyph_at_renderer(int rx, int ry)
+    int nearest_glyph_at_renderer(int pidx, int rx, int ry)
     {
-        ensure_page_text();
-        if (page_text.glyphs.empty() || surf_w <= 0 || surf_h <= 0)
+        ensure_page_text(pidx);
+        if (page_text.glyphs.empty())
             return -1;
 
-        int ox = 0, oy = 0;
-        page_origin(ox, oy);
-        const double sx = std::clamp(double(rx - ox), 0.0, double(surf_w));
-        const double sy = std::clamp(double(ry - oy), 0.0, double(surf_h));
+        int ox = 0, oy = 0, pw = 0, ph = 0;
+        if (!page_rect_in_renderer(pidx, ox, oy, pw, ph))
+            return -1;
+        const double sx = std::clamp(double(rx - ox), 0.0, double(pw));
+        const double sy = std::clamp(double(ry - oy), 0.0, double(ph));
         double px = 0.0, py = 0.0;
-        if (!surface_to_pdf(sx, sy, px, py))
+        if (!surface_to_pdf_for(pidx, sx, sy, px, py))
             return -1;
 
         int best = -1;
@@ -454,26 +538,7 @@ struct viewer_t
 
     double compute_dpi_for(int pidx) const
     {
-        if (fit == fit_mode_t::manual)
-            return manual_dpi;
-        const auto &p = pages[size_t(pidx)];
-        const auto box = model::effective_crop_box(p);
-        if (!box)
-            return 150.0;
-        const int rot = (((p.rotate + extra_rotate) % 360) + 360) % 360;
-        const bool swapped = (rot == 90 || rot == 270);
-        const double pw = swapped ? (box->y2 - box->y1) : (box->x2 - box->x1);
-        const double ph = swapped ? (box->x2 - box->x1) : (box->y2 - box->y1);
-        if (pw <= 0.0 || ph <= 0.0)
-            return 150.0;
-        int vw = 1, vh = 1;
-        viewport_size(vw, vh);
-        const double avail_w = std::max(64.0, double(vw - 2 * kMargin));
-        const double avail_h = std::max(64.0, double(vh - 2 * kMargin));
-        const double scale =
-            (fit == fit_mode_t::width) ? (avail_w / pw)
-                                       : std::min(avail_w / pw, avail_h / ph);
-        return std::clamp(scale * 72.0, 18.0, 600.0);
+        return compute_dpi_for_spread(spread_start(pidx));
     }
 
     cache_entry_t *cache_find(int pidx, int dpi_x10, int rot)
@@ -513,7 +578,9 @@ struct viewer_t
     {
         if (toc_open || pages.size() <= 1)
             return;
-        const int cands[2] = { page_idx + 1, page_idx - 1 };
+        const std::array< int, 4 > cands = dual_page
+            ? std::array< int, 4 >{ page_idx + 2, page_idx + 3, page_idx - 2, page_idx - 1 }
+            : std::array< int, 4 >{ page_idx + 1, page_idx - 1, -1, -1 };
         for (int p : cands) {
             if (p < 0 || p >= int(pages.size()))
                 continue;
@@ -533,15 +600,18 @@ struct viewer_t
         }
     }
 
-    void scroll_to_rect(const model::rect_t &r)
+    void scroll_to_rect(int pidx, const model::rect_t &r)
     {
         double sx = 0.0, sy = 0.0;
-        if (!pdf_to_surface(0.5 * (r.x1 + r.x2), 0.5 * (r.y1 + r.y2), sx, sy))
+        if (!pdf_to_surface_for(pidx, 0.5 * (r.x1 + r.x2), 0.5 * (r.y1 + r.y2), sx, sy))
             return;
+        const double off_x = (pidx == right_page_idx) ? double(left_w + kSpreadGap) : 0.0;
+        const int ph = (pidx == right_page_idx) ? right_h : left_h;
+        const double off_y = double((surf_h - ph) / 2);
         int vw = 1, vh = 1;
         viewport_size(vw, vh);
-        scroll_x = int(std::lround(sx)) + kMargin - vw / 2;
-        scroll_y = int(std::lround(sy)) + kMargin - vh / 2;
+        scroll_x = int(std::lround(off_x + sx)) + kMargin - vw / 2;
+        scroll_y = int(std::lround(off_y + sy)) + kMargin - vh / 2;
         clamp_scroll();
     }
 
@@ -579,73 +649,91 @@ struct viewer_t
         goto_page(target);
     }
 
-    void rebuild_page()
+    void load_page_slot(int pidx, double dpi, SDL_Texture *&tex,
+                        int &out_w, int &out_h,
+                        std::vector< render::link_t > &out_links)
     {
-        cur_dpi = compute_dpi();
+        if (tex) {
+            SDL_DestroyTexture(tex);
+            tex = nullptr;
+        }
+        out_w = out_h = 0;
+        out_links.clear();
+        if (pidx < 0 || pidx >= int(pages.size()))
+            return;
 
         render::options_t opts;
-        opts.dpi          = cur_dpi;
+        opts.dpi          = dpi;
         opts.extra_rotate = extra_rotate;
         opts.verbose      = verbose;
 
         std::vector< render::highlight_t > hls;
         for (size_t i = 0; i < hits.size(); ++i) {
-            if (hits[i].page_idx != page_idx)
+            if (hits[i].page_idx != pidx)
                 continue;
             const bool active = (int(i) == hit_idx);
             for (const auto &r : hits[i].rects)
                 hls.push_back(render::highlight_t{ r, active });
         }
 
-        const int dpi_x10 = int(std::lround(cur_dpi * 10.0));
-        const int rot = (((pages[size_t(page_idx)].rotate + extra_rotate) % 360) + 360) % 360;
+        const int dpi_x10 = int(std::lround(dpi * 10.0));
+        const int rot = (((pages[size_t(pidx)].rotate + extra_rotate) % 360) + 360) % 360;
 
         render::surface_t local_surf;
         const render::surface_t *surf_ptr = nullptr;
 
         if (hls.empty()) {
-            if (auto *ce = cache_find(page_idx, dpi_x10, rot)) {
-                surf_ptr   = &ce->surf;
-                page_links = ce->links;
+            if (auto *ce = cache_find(pidx, dpi_x10, rot)) {
+                surf_ptr  = &ce->surf;
+                out_links = ce->links;
             } else {
                 auto s = render::render_page(
-                    doc, pages[size_t(page_idx)], opts, &fonts, nullptr);
-                page_links = render::extract_page_links(doc, pages[size_t(page_idx)], pages);
-                cache_store(page_idx, dpi_x10, rot, std::move(s), page_links);
-                if (auto *stored = cache_find(page_idx, dpi_x10, rot))
+                    doc, pages[size_t(pidx)], opts, &fonts, nullptr);
+                out_links = render::extract_page_links(doc, pages[size_t(pidx)], pages);
+                cache_store(pidx, dpi_x10, rot, std::move(s), out_links);
+                if (auto *stored = cache_find(pidx, dpi_x10, rot))
                     surf_ptr = &stored->surf;
             }
         } else {
             local_surf = render::render_page(
-                doc, pages[size_t(page_idx)], opts, &fonts, &hls);
-            page_links = render::extract_page_links(doc, pages[size_t(page_idx)], pages);
+                doc, pages[size_t(pidx)], opts, &fonts, &hls);
+            out_links = render::extract_page_links(doc, pages[size_t(pidx)], pages);
             surf_ptr = &local_surf;
         }
 
-        if (page_tex) {
-            SDL_DestroyTexture(page_tex);
-            page_tex = nullptr;
-        }
-
         if (surf_ptr && !surf_ptr->empty()) {
-            page_tex = SDL_CreateTexture(
+            tex = SDL_CreateTexture(
                 ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC,
                 surf_ptr->width, surf_ptr->height);
-            if (page_tex)
-                SDL_UpdateTexture(page_tex, nullptr, surf_ptr->pixels.data(),
+            if (tex)
+                SDL_UpdateTexture(tex, nullptr, surf_ptr->pixels.data(),
                                   surf_ptr->stride);
-            surf_w = surf_ptr->width;
-            surf_h = surf_ptr->height;
-        } else {
-            surf_w = surf_h = 0;
+            out_w = surf_ptr->width;
+            out_h = surf_ptr->height;
         }
+    }
 
-        if (page_text_idx != page_idx)
+    void rebuild_page()
+    {
+        page_idx = spread_start(page_idx);
+        right_page_idx = (dual_page && page_idx + 1 < int(pages.size()))
+                             ? (page_idx + 1) : -1;
+        cur_dpi = compute_dpi();
+
+        load_page_slot(page_idx, cur_dpi, page_tex, left_w, left_h, page_links);
+        load_page_slot(right_page_idx, cur_dpi, right_tex, right_w, right_h, right_links);
+
+        surf_w = (right_tex && right_w > 0) ? (left_w + kSpreadGap + right_w) : left_w;
+        surf_h = std::max(left_h, right_h);
+
+        if (sel_page_idx != page_idx && sel_page_idx != right_page_idx)
             clear_selection();
 
         if (pending_focus_rect) {
-            scroll_to_rect(*pending_focus_rect);
+            const int fp = (pending_focus_page >= 0) ? pending_focus_page : page_idx;
+            scroll_to_rect(fp, *pending_focus_rect);
             pending_focus_rect.reset();
+            pending_focus_page = -1;
             pending_scroll_bottom = false;
         } else if (pending_scroll_bottom) {
             int vw = 1, vh = 1;
@@ -959,8 +1047,17 @@ struct viewer_t
         const int rot = (((pages[size_t(page_idx)].rotate + extra_rotate) % 360) + 360) % 360;
 
         char right[128];
-        std::snprintf(right, sizeof right, "[%d/%zu]  %d%% (%s)  rot:%d",
-                      page_idx + 1, pages.size(), pct, mode_tag, rot);
+        if (dual_page && right_page_idx >= 0) {
+            std::snprintf(right, sizeof right, "[%d-%d/%zu]  %d%% (%s, 2-up)  rot:%d",
+                          page_idx + 1, right_page_idx + 1, pages.size(),
+                          pct, mode_tag, rot);
+        } else if (dual_page) {
+            std::snprintf(right, sizeof right, "[%d/%zu]  %d%% (%s, 2-up)  rot:%d",
+                          page_idx + 1, pages.size(), pct, mode_tag, rot);
+        } else {
+            std::snprintf(right, sizeof right, "[%d/%zu]  %d%% (%s)  rot:%d",
+                          page_idx + 1, pages.size(), pct, mode_tag, rot);
+        }
 
         cairo_text_extents_t ext;
         cairo_text_extents(cr, right, &ext);
@@ -998,19 +1095,25 @@ struct viewer_t
         SDL_SetRenderDrawColor(ren, 0x24, 0x24, 0x24, 0xff);
         SDL_RenderClear(ren);
 
-        if (page_tex && surf_w > 0 && surf_h > 0) {
-            int x = 0, y = 0;
-            page_origin(x, y);
-
-            SDL_Rect dst{ x, y, surf_w, surf_h };
-            SDL_RenderCopy(ren, page_tex, nullptr, &dst);
+        auto draw_slot = [&](SDL_Texture *tex, int pidx) {
+            int px = 0, py = 0, pw = 0, ph = 0;
+            if (!tex || !page_rect_in_renderer(pidx, px, py, pw, ph))
+                return;
+            SDL_Rect dst{ px, py, pw, ph };
+            SDL_RenderCopy(ren, tex, nullptr, &dst);
 
             SDL_SetRenderDrawColor(ren, 0x10, 0x10, 0x10, 0xff);
-            SDL_Rect border{ x - 1, y - 1, surf_w + 2, surf_h + 2 };
+            SDL_Rect border{ px - 1, py - 1, pw + 2, ph + 2 };
             SDL_RenderDrawRect(ren, &border);
+        };
 
-            // Live translucent blue overlay for selected glyphs.
-            if (has_selection()) {
+        draw_slot(page_tex, page_idx);
+        draw_slot(right_tex, right_page_idx);
+
+        // Live translucent blue overlay for selected glyphs on the active page.
+        if (has_selection()) {
+            int px = 0, py = 0, pw = 0, ph = 0;
+            if (page_rect_in_renderer(sel_page_idx, px, py, pw, ph)) {
                 const int n = int(page_text.glyphs.size());
                 const int lo = std::clamp(std::min(sel_anchor_g, sel_end_g), 0, n - 1);
                 const int hi = std::clamp(std::max(sel_anchor_g, sel_end_g), 0, n - 1);
@@ -1019,13 +1122,13 @@ struct viewer_t
                 for (int i = lo; i <= hi; ++i) {
                     const auto &r = page_text.glyphs[size_t(i)].rect;
                     double sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0;
-                    if (!pdf_to_surface(r.x1, r.y1, sx1, sy1) ||
-                        !pdf_to_surface(r.x2, r.y2, sx2, sy2))
+                    if (!pdf_to_surface_for(sel_page_idx, r.x1, r.y1, sx1, sy1) ||
+                        !pdf_to_surface_for(sel_page_idx, r.x2, r.y2, sx2, sy2))
                         continue;
-                    const int rx1 = x + int(std::floor(std::min(sx1, sx2)));
-                    const int ry1 = y + int(std::floor(std::min(sy1, sy2)));
-                    const int rx2 = x + int(std::ceil(std::max(sx1, sx2)));
-                    const int ry2 = y + int(std::ceil(std::max(sy1, sy2)));
+                    const int rx1 = px + int(std::floor(std::min(sx1, sx2)));
+                    const int ry1 = py + int(std::floor(std::min(sy1, sy2)));
+                    const int rx2 = px + int(std::ceil(std::max(sx1, sx2)));
+                    const int ry2 = py + int(std::ceil(std::max(sy1, sy2)));
                     SDL_Rect sr{ rx1, ry1, std::max(1, rx2 - rx1), std::max(1, ry2 - ry1) };
                     SDL_RenderFillRect(ren, &sr);
                 }
@@ -1048,7 +1151,7 @@ struct viewer_t
 
     void goto_page(int idx, bool at_bottom = false)
     {
-        const int clamped = std::clamp(idx, 0, int(pages.size()) - 1);
+        const int clamped = spread_start(idx);
         if (clamped == page_idx && !dirty_page)
             return;
 
@@ -1068,12 +1171,13 @@ struct viewer_t
         const int max_y = dirty_page ? estimated_max_y()
                                      : std::max(0, surf_h + 2 * kMargin - vh);
 
-        if (dy > 0 && scroll_y >= max_y && page_idx + 1 < int(pages.size())) {
-            goto_page(page_idx + 1, false);
+        const int step = spread_step();
+        if (dy > 0 && scroll_y >= max_y && page_idx + step < int(pages.size())) {
+            goto_page(page_idx + step, false);
             return;
         }
         if (dy < 0 && scroll_y <= 0 && page_idx > 0) {
-            goto_page(page_idx - 1, true);
+            goto_page(page_idx - step, true);
             return;
         }
         pending_scroll_bottom = false;
@@ -1113,15 +1217,18 @@ struct viewer_t
 
         hit_idx = idx;
         const int target_page = hits[size_t(hit_idx)].page_idx;
-        if (target_page != page_idx) {
+        const int target_spread = spread_start(target_page);
+        if (target_spread != page_idx) {
             record_jump(page_idx);
-            page_idx = target_page;
+            page_idx = target_spread;
             scroll_x = 0;
             scroll_y = 0;
             pending_scroll_bottom = false;
         }
-        if (!hits[size_t(hit_idx)].rects.empty())
+        if (!hits[size_t(hit_idx)].rects.empty()) {
+            pending_focus_page = target_page;
             pending_focus_rect = hits[size_t(hit_idx)].rects[0];
+        }
         dirty_page = true;
         status_msg = std::string(search_backward ? "?" : "/") + search_query +
                      "  [" + std::to_string(hit_idx + 1) + "/" +
@@ -1321,24 +1428,24 @@ struct viewer_t
 
         case SDLK_SPACE:
         case SDLK_PAGEDOWN:
-            goto_page(page_idx + 1);
+            goto_page(page_idx + spread_step());
             break;
 
         case SDLK_BACKSPACE:
         case SDLK_PAGEUP:
-            goto_page(page_idx - 1);
+            goto_page(page_idx - spread_step());
             break;
 
         case SDLK_j:
             if (shift)
-                goto_page(page_idx + 1);
+                goto_page(page_idx + spread_step());
             else
                 pan_vertical(step);
             break;
 
         case SDLK_k:
             if (shift)
-                goto_page(page_idx - 1);
+                goto_page(page_idx - spread_step());
             else
                 pan_vertical(-step);
             break;
@@ -1421,6 +1528,14 @@ struct viewer_t
             dirty_page = true;
             break;
 
+        case SDLK_d:
+            dual_page = !dual_page;
+            if (dual_page)
+                page_idx = spread_start(page_idx);
+            dirty_page = true;
+            dirty_status = true;
+            break;
+
         case SDLK_y:
             copy_selection();
             break;
@@ -1496,10 +1611,13 @@ struct viewer_t
                             (std::abs(rx - sel_down_rx) >= 4 ||
                              std::abs(ry - sel_down_ry) >= 4)) {
                             sel_dragged = true;
-                            sel_anchor_g = nearest_glyph_at_renderer(sel_down_rx, sel_down_ry);
+                            sel_page_idx = page_at_renderer(sel_down_rx, sel_down_ry);
+                            if (sel_page_idx >= 0)
+                                sel_anchor_g = nearest_glyph_at_renderer(
+                                    sel_page_idx, sel_down_rx, sel_down_ry);
                         }
-                        if (sel_dragged && sel_anchor_g >= 0) {
-                            const int g = nearest_glyph_at_renderer(rx, ry);
+                        if (sel_dragged && sel_page_idx >= 0 && sel_anchor_g >= 0) {
+                            const int g = nearest_glyph_at_renderer(sel_page_idx, rx, ry);
                             if (g >= 0)
                                 sel_end_g = g;
                         }
