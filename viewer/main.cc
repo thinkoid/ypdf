@@ -27,6 +27,8 @@
 
 #include "render.hh"
 
+#include <ypdf/version.hh>
+
 #include <boost/iostreams/device/mapped_file.hpp>
 
 #include <SDL.h>
@@ -1727,7 +1729,13 @@ int main(int argc, char **argv)
     int initial_page = 1;
 
     for (int i = 1; i < argc; ++i) {
-        if (std::strcmp(argv[i], "-v") == 0) {
+        if (std::strcmp(argv[i], "-V") == 0 || std::strcmp(argv[i], "--version") == 0) {
+            std::printf("ypdf %s\n", YPDF_VERSION_STRING);
+            return 0;
+        } else if (std::strcmp(argv[i], "-h") == 0 || std::strcmp(argv[i], "--help") == 0) {
+            std::printf("usage: ypdf [-v] [-V|--version] <file.pdf> [page]\n");
+            return 0;
+        } else if (std::strcmp(argv[i], "-v") == 0) {
             verbose = true;
         } else if (!path) {
             path = argv[i];
@@ -1737,7 +1745,7 @@ int main(int argc, char **argv)
     }
 
     if (!path || initial_page < 1) {
-        std::fprintf(stderr, "usage: ypdf [-v] <file.pdf> [page]\n");
+        std::fprintf(stderr, "usage: ypdf [-v] [-V|--version] <file.pdf> [page]\n");
         return 2;
     }
 

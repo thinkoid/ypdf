@@ -3,6 +3,7 @@
 #ifndef YPDF_YPDF_HH
 #define YPDF_YPDF_HH
 
+#include <ypdf/version.hh>
 #include <ypdf/detail/defs.hh>
 
 #include <ypdf/parser.hh>

@@ -86,3 +86,5 @@ install_headers(
     preserve_path : true
     )
 
+subdir('ypdf')
+

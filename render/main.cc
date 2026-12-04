@@ -9,6 +9,8 @@
 
 #include "render.hh"
 
+#include <ypdf/version.hh>
+
 #include <boost/iostreams/device/mapped_file.hpp>
 
 #include <cstdio>
@@ -19,11 +21,11 @@ namespace io     = boost::iostreams;
 namespace model  = ypdf::model;
 namespace render = ypdf::render;
 
-static void usage()
+static void usage(FILE *out = stderr)
 {
-    std::fprintf(stderr,
+    std::fprintf(out,
         "usage: ypdf-render [--page N] [--dpi D] [--rotate deg] [-v] "
-        "<file.pdf> <out.png>\n");
+        "[-V|--version] <file.pdf> <out.png>\n");
 }
 
 int main(int argc, char **argv)
@@ -34,7 +36,13 @@ int main(int argc, char **argv)
     const char *out_path = nullptr;
 
     for (int i = 1; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--page") == 0 && i + 1 < argc) {
+        if (std::strcmp(argv[i], "-V") == 0 || std::strcmp(argv[i], "--version") == 0) {
+            std::printf("ypdf-render %s\n", YPDF_VERSION_STRING);
+            return 0;
+        } else if (std::strcmp(argv[i], "-h") == 0 || std::strcmp(argv[i], "--help") == 0) {
+            usage(stdout);
+            return 0;
+        } else if (std::strcmp(argv[i], "--page") == 0 && i + 1 < argc) {
             page_num = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--dpi") == 0 && i + 1 < argc) {
             opts.dpi = std::atof(argv[++i]);
