@@ -19,6 +19,18 @@ subdir('examples')
 subdir('tools')
 subdir('tests')
 
+viewer_opt = get_option('viewer')
+cairo_dep = dependency('cairo', required : viewer_opt)
+freetype_dep = dependency('freetype2', required : viewer_opt)
+fontconfig_dep = dependency('fontconfig', required : viewer_opt)
+sdl2_dep = dependency('sdl2', required : viewer_opt)
+
+build_viewer = cairo_dep.found() and freetype_dep.found() and fontconfig_dep.found() and sdl2_dep.found()
+if build_viewer
+    subdir('render')
+    subdir('viewer')
+endif
+
 pkg_mod = import('pkgconfig')
 pkg_mod.generate(libraries : libypdf,
                  version : '0.0.1',
