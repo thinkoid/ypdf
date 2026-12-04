@@ -1,2 +1,2 @@
 option('viewer', type : 'feature', value : 'auto',
-       description : 'Build Cairo/FreeType renderer (ypdf-render) and SDL2 viewer (ypdf-view)')
+       description : 'Build Cairo/FreeType renderer (ypdf-render) and SDL2 viewer (ypdf)')

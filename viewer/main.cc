@@ -2,9 +2,9 @@
 // Copyright 2026 Thinkoid, LLC
 
 //
-// ypdf-view: bare-bones, keyboard-driven PDF reader (SDL2 + Cairo).
+// ypdf: bare-bones, keyboard-driven PDF reader (SDL2 + Cairo).
 //
-//     ypdf-view [-v] <file.pdf> [page]
+//     ypdf [-v] <file.pdf> [page]
 //
 // Keys (zathura / vim style):
 //   j/k/h/l, arrows, wheel : pan (j/k step pages at top/bottom edge)
@@ -161,17 +161,23 @@ struct viewer_t
 
     bool init()
     {
+        // Prefer native Wayland (when available) so the compositor sees our
+        // real PID (enabling window swallowing) and crisp HiDPI scaling; an
+        // explicit SDL_VIDEODRIVER environment variable still overrides this.
+        SDL_SetHint(SDL_HINT_VIDEODRIVER, "wayland,x11");
+        SDL_SetHint(SDL_HINT_APP_NAME, "ypdf");
+
         if (SDL_Init(SDL_INIT_VIDEO) != 0) {
-            std::fprintf(stderr, "ypdf-view: SDL_Init: %s\n", SDL_GetError());
+            std::fprintf(stderr, "ypdf: SDL_Init: %s\n", SDL_GetError());
             return false;
         }
 
-        const std::string title = "ypdf-view — " + filename;
+        const std::string title = "ypdf — " + filename;
         win = SDL_CreateWindow(
             title.c_str(), SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
             900, 1000, SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
         if (!win) {
-            std::fprintf(stderr, "ypdf-view: SDL_CreateWindow: %s\n", SDL_GetError());
+            std::fprintf(stderr, "ypdf: SDL_CreateWindow: %s\n", SDL_GetError());
             return false;
         }
 
@@ -180,7 +186,7 @@ struct viewer_t
         if (!ren)
             ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
         if (!ren) {
-            std::fprintf(stderr, "ypdf-view: SDL_CreateRenderer: %s\n", SDL_GetError());
+            std::fprintf(stderr, "ypdf: SDL_CreateRenderer: %s\n", SDL_GetError());
             return false;
         }
 
@@ -1613,7 +1619,7 @@ int main(int argc, char **argv)
     }
 
     if (!path || initial_page < 1) {
-        std::fprintf(stderr, "usage: ypdf-view [-v] <file.pdf> [page]\n");
+        std::fprintf(stderr, "usage: ypdf [-v] <file.pdf> [page]\n");
         return 2;
     }
 
@@ -1622,13 +1628,13 @@ int main(int argc, char **argv)
 
         auto doc = model::load(src.data(), src.data() + src.size());
         if (!doc) {
-            std::fprintf(stderr, "ypdf-view: %s: unable to load PDF\n", path);
+            std::fprintf(stderr, "ypdf: %s: unable to load PDF\n", path);
             return 1;
         }
 
         auto ps = model::pages(*doc);
         if (ps.empty()) {
-            std::fprintf(stderr, "ypdf-view: %s: no pages found\n", path);
+            std::fprintf(stderr, "ypdf: %s: no pages found\n", path);
             return 1;
         }
 
@@ -1641,7 +1647,7 @@ int main(int argc, char **argv)
         SDL_Quit();
         return 0;
     } catch (const std::exception &e) {
-        std::fprintf(stderr, "ypdf-view: %s\n", e.what());
+        std::fprintf(stderr, "ypdf: %s\n", e.what());
         return 2;
     }
 }

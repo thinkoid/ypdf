@@ -1,5 +1,5 @@
 executable(
-    'ypdf-view', 'main.cc',
+    'ypdf', 'main.cc',
     include_directories : [ includes, render_includes ],
     link_with : [ libypdf_render, libypdf ],
     dependencies : [ boost_deps, libturbojpeg_dep, libjpeg_dep,

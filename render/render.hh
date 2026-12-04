@@ -9,7 +9,7 @@
 //
 // Produces an ARGB32 (Cairo native premultiplied) pixel buffer that can be
 // written to PNG (ypdf-render) or blitted directly into an SDL2 texture
-// (ypdf-view), and shares the exact same content/font walker for fast
+// (ypdf), and shares the exact same content/font walker for fast
 // off-screen text extraction and vim-style document search.
 
 #include "font.hh"
