@@ -4,15 +4,20 @@
 #ifndef YPDF_RENDER_RENDER_HH
 #define YPDF_RENDER_RENDER_HH
 
-// Headless Cairo page renderer layered strictly above libypdf.
+// Headless Cairo + FreeType page renderer and text/search engine layered
+// strictly above libypdf.
 //
 // Produces an ARGB32 (Cairo native premultiplied) pixel buffer that can be
 // written to PNG (ypdf-render) or blitted directly into an SDL2 texture
-// (ypdf-view).
+// (ypdf-view), and shares the exact same content/font walker for fast
+// off-screen text extraction and vim-style document search.
+
+#include "font.hh"
 
 #include <ypdf/model/pages.hh>
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace ypdf::render {
@@ -34,10 +39,49 @@ struct options_t
     bool   verbose      = false; // log unimplemented operators to stderr
 };
 
-// Render <page> from <doc> into an ARGB32 surface.  Returns an empty surface
-// if the page has no usable box or fails to decode.
+struct highlight_t
+{
+    model::rect_t rect{};        // PDF user-space box
+    bool          active = false; // true for the currently focused match
+};
+
+struct text_glyph_t
+{
+    size_t        byte_start = 0;
+    size_t        byte_len   = 0;
+    model::rect_t rect{}; // PDF user-space bounding box
+};
+
+struct page_text_t
+{
+    std::string                 text;
+    std::vector< text_glyph_t > glyphs;
+};
+
+struct search_hit_t
+{
+    int                          page_idx = 0;
+    std::vector< model::rect_t > rects; // merged per-line PDF user-space boxes
+};
+
+// Render <page> from <doc> into an ARGB32 surface.  Pass a session-scoped
+// <fonts> cache to avoid reloading fonts across page turns, and optional
+// <highlights> to overlay translucent search match boxes in PDF user space.
 surface_t render_page(model::doc_t &doc, const model::page_t &page,
-                      const options_t &opts = {});
+                      const options_t &opts = {},
+                      font_cache_t *fonts = nullptr,
+                      const std::vector< highlight_t > *highlights = nullptr);
+
+// Extract searchable UTF-8 text and per-glyph PDF user-space bounding boxes
+// from <page> without allocating or rasterizing a Cairo surface.
+page_text_t extract_page_text(model::doc_t &doc, const model::page_t &page,
+                              font_cache_t &fonts);
+
+// Case-insensitive substring search across all <pages>, returning merged
+// per-line highlight boxes for every occurrence in document order.
+std::vector< search_hit_t >
+search_document(model::doc_t &doc, const std::vector< model::page_t > &pages,
+                font_cache_t &fonts, const std::string &query);
 
 // Write a rendered ARGB32 surface to a PNG file.
 bool write_png(const surface_t &surf, const char *path);

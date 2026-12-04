@@ -110,4 +110,85 @@ BOOST_AUTO_TEST_CASE(clip_path_restricts_fill)
     BOOST_TEST(s.pixels[50 * 100 + 75] == 0xffffffffu);
 }
 
+// /ToUnicode CMap parser: beginbfchar, beginbfrange (scalar and array), and
+// UTF-16BE surrogate pair decoding.
+BOOST_AUTO_TEST_CASE(tounicode_cmap_parsing)
+{
+    const std::string cmap =
+        "2 beginbfchar\n"
+        "<01> <0041>\n"
+        "<02> <D83DDE00>\n"
+        "endbfchar\n"
+        "2 beginbfrange\n"
+        "<10> <12> <0061>\n"
+        "<20> <21> [<00660069> <005A>]\n"
+        "endbfrange\n";
+
+    const auto m = render::parse_tounicode_cmap(cmap);
+    BOOST_REQUIRE(m.count(0x01u) == 1u);
+    BOOST_TEST(m.at(0x01u) == "A");
+    BOOST_REQUIRE(m.count(0x02u) == 1u);
+    BOOST_TEST(m.at(0x02u) == "\xF0\x9F\x98\x80"); // U+1F600
+    BOOST_TEST(m.at(0x10u) == "a");
+    BOOST_TEST(m.at(0x11u) == "b");
+    BOOST_TEST(m.at(0x12u) == "c");
+    BOOST_TEST(m.at(0x20u) == "fi");
+    BOOST_TEST(m.at(0x21u) == "Z");
+}
+
+// Text rendering draws dark pixels inside the text box; headless extraction
+// and case-insensitive search find matches across pages and produce valid
+// highlight rectangles.
+BOOST_AUTO_TEST_CASE(text_render_extract_and_search)
+{
+    const std::string ops1 =
+        "BT /F1 24 Tf 10 40 Td (Hello World) Tj ET";
+    const std::string ops2 =
+        "BT /F1 18 Tf 10 60 Td [(hello) -200 (again)] TJ ET";
+
+    pdf_builder b;
+    b.add(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    b.add(2, "<< /Type /Pages /Kids [ 3 0 R 4 0 R ] /Count 2 /MediaBox [ 0 0 200 100 ] >>");
+    b.add(3, "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 7 0 R >> >> /Contents 5 0 R >>");
+    b.add(4, "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>");
+    b.add(5, "<< /Length " + std::to_string(ops1.size()) + " >>\nstream\n" + ops1 + "\nendstream");
+    b.add(6, "<< /Length " + std::to_string(ops2.size()) + " >>\nstream\n" + ops2 + "\nendstream");
+    b.add(7, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+    const std::string pdf = b.finish(8, 1);
+
+    auto doc = model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_REQUIRE(bool(doc));
+
+    const auto ps = model::pages(*doc);
+    BOOST_REQUIRE(ps.size() == 2u);
+
+    render::font_cache_t fc;
+
+    // Headless text extraction.
+    const auto t0 = render::extract_page_text(*doc, ps[0], fc);
+    BOOST_TEST(t0.text.find("Hello World") != std::string::npos);
+
+    // Case-insensitive search across both pages.
+    const auto hits = render::search_document(*doc, ps, fc, "hello");
+    BOOST_REQUIRE(hits.size() == 2u);
+    BOOST_TEST(hits[0].page_idx == 0);
+    BOOST_TEST(hits[1].page_idx == 1);
+    BOOST_REQUIRE(!hits[0].rects.empty());
+    BOOST_TEST(hits[0].rects[0].x2 > hits[0].rects[0].x1);
+    BOOST_TEST(hits[0].rects[0].y2 > hits[0].rects[0].y1);
+
+    // Render page 0 with highlight overlay and verify non-white pixels landed.
+    render::options_t opts;
+    opts.dpi = 72.0;
+    std::vector< render::highlight_t > hls{ { hits[0].rects[0], true } };
+    const auto surf = render::render_page(*doc, ps[0], opts, &fc, &hls);
+    BOOST_REQUIRE(surf.width == 200 && surf.height == 100);
+
+    size_t non_white = 0;
+    for (uint32_t px : surf.pixels)
+        if (px != 0xffffffffu)
+            ++non_white;
+    BOOST_TEST(non_white > 100u);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
