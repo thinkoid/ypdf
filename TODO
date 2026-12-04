@@ -525,6 +525,17 @@ no rendering, no decryption, no class hierarchy.
     Cairo surface pattern (=CAIRO_EXTEND_REPEAT=).
   - Check: =tools/xrender-oracle.sh= on =dflt-stroke-after-fill.pdf=.
 
+* Viewer (=viewer/main.cc=)
+
+- [X] Defer =at_bottom= scroll positioning out of =goto_page()= to stop Up/k
+  key-repeat starving =draw()=.
+  - Source: =viewer/main.cc:333-352= (=goto_page()=), =viewer/main.cc:696-745=
+    (=run()= event drain loop).
+  - DONE: removed the synchronous =rebuild_page()= call from =goto_page()=,
+    added O(1) =estimated_max_y()= + =pending_scroll_bottom= applied inside
+    =rebuild_page()= during =draw()=.  Both upward and downward key-repeats now
+    coalesce cleanly without starving frame presentation.
+
 * Design constraints
 
 - [ ] Preserve ypdf's hand-written recursive-descent design.

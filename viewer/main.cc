@@ -73,6 +73,7 @@ struct viewer_t
 
     int surf_w = 0, surf_h = 0;
     int scroll_x = 0, scroll_y = 0;
+    bool pending_scroll_bottom = false;
 
     input_mode_t mode = input_mode_t::normal;
     std::string  prompt_buf;
@@ -168,6 +169,25 @@ struct viewer_t
         return std::clamp(scale * 72.0, 18.0, 600.0);
     }
 
+    int estimated_max_y() const
+    {
+        const auto &p = pages[size_t(page_idx)];
+        const auto box = model::effective_crop_box(p);
+        if (!box)
+            return 0;
+
+        const int rot = (((p.rotate + extra_rotate) % 360) + 360) % 360;
+        const bool swapped = (rot == 90 || rot == 270);
+        const double ph = swapped ? (box->x2 - box->x1) : (box->y2 - box->y1);
+        if (ph <= 0.0)
+            return 0;
+
+        const int h = std::max(1, int(std::lround(ph * (compute_dpi() / 72.0))));
+        int vw = 1, vh = 1;
+        viewport_size(vw, vh);
+        return std::max(0, h + 2 * kMargin - vh);
+    }
+
     void clamp_scroll()
     {
         int vw = 1, vh = 1;
@@ -215,6 +235,13 @@ struct viewer_t
             surf_h = surf.height;
         } else {
             surf_w = surf_h = 0;
+        }
+
+        if (pending_scroll_bottom) {
+            int vw = 1, vh = 1;
+            viewport_size(vw, vh);
+            scroll_y = std::max(0, surf_h + 2 * kMargin - vh);
+            pending_scroll_bottom = false;
         }
 
         clamp_scroll();
@@ -339,14 +366,8 @@ struct viewer_t
         page_idx = clamped;
         dirty_page = true;
         scroll_x = 0;
-        if (at_bottom) {
-            rebuild_page();
-            int vw = 1, vh = 1;
-            viewport_size(vw, vh);
-            scroll_y = std::max(0, surf_h + 2 * kMargin - vh);
-        } else {
-            scroll_y = 0;
-        }
+        scroll_y = at_bottom ? estimated_max_y() : 0;
+        pending_scroll_bottom = at_bottom;
         status_msg.clear();
         dirty_status = true;
     }
@@ -355,7 +376,8 @@ struct viewer_t
     {
         int vw = 1, vh = 1;
         viewport_size(vw, vh);
-        const int max_y = std::max(0, surf_h + 2 * kMargin - vh);
+        const int max_y = dirty_page ? estimated_max_y()
+                                     : std::max(0, surf_h + 2 * kMargin - vh);
 
         if (dy > 0 && scroll_y >= max_y && page_idx + 1 < int(pages.size())) {
             goto_page(page_idx + 1, false);
@@ -365,6 +387,7 @@ struct viewer_t
             goto_page(page_idx - 1, true);
             return;
         }
+        pending_scroll_bottom = false;
         scroll_y = std::clamp(scroll_y + dy, 0, max_y);
     }
 
@@ -405,6 +428,7 @@ struct viewer_t
             page_idx = target_page;
             scroll_x = 0;
             scroll_y = 0;
+            pending_scroll_bottom = false;
         }
         dirty_page = true;
         status_msg = std::string(search_backward ? "?" : "/") + search_query +
