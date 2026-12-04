@@ -448,6 +448,19 @@ no rendering, no decryption, no class hierarchy.
     resources.  Covered by =tests/content.cc= and verified on
     =doc/demo/sample.pdf=.
 
+* Corpus oracle findings
+
+- [X] Honour leading bytes before =%PDF-= header in =model::load()=.
+  - DONE: =find_pdf_header()= in =src/doc.cc= scans the first 1024 bytes for
+    =%PDF-= (ISO 32000-2 7.5.2) and slices =[first, last)= from that offset.
+    Covered by =offset_start_before_pdf_header= in =tests/doc.cc=.
+
+- [X] Clip effective =/CropBox= to =/MediaBox= per ISO 32000-1 14.11.2.1.
+  - DONE: added =model::effective_crop_box()= (=pages.hh=, =src/pages.cc=)
+    normalizing and clipping =/CropBox= to =/MediaBox= (falling back to
+    =/MediaBox= when absent or disjoint); adopted in =tools/page-dump.cc= and
+    covered by =effective_crop_box_clipping= in =tests/pages.cc=.
+
 * Design constraints
 
 - [ ] Preserve ypdf's hand-written recursive-descent design.

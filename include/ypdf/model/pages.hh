@@ -48,6 +48,11 @@ struct page_t
 // document order.  Empty when the document has no usable /Root -> /Pages tree.
 std::vector< page_t > pages(doc_t &);
 
+// Effective /CropBox for <page>: /CropBox clipped to /MediaBox (ISO 32000-1
+// §14.11.2.1), defaulting to /MediaBox when /CropBox is absent or disjoint.
+// Coordinates are normalized (x1 <= x2, y1 <= y2).
+std::optional< rect_t > effective_crop_box(const page_t &);
+
 // Decode and concatenate a page's /Contents stream(s) -- handling both a
 // single indirect stream and an array of stream refs, separated by '\n' per
 // §7.7.3.3.  Returns an empty string when the page has no /Contents, or

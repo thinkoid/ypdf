@@ -167,4 +167,27 @@ BOOST_AUTO_TEST_CASE(page_contents_single_and_array)
     BOOST_TEST(*c2 == part1 + "\n" + part2_raw);
 }
 
+// effective_crop_box clips /CropBox to /MediaBox per ISO 32000-1 §14.11.2.1
+// and falls back to /MediaBox when /CropBox is absent or disjoint.
+BOOST_AUTO_TEST_CASE(effective_crop_box_clipping)
+{
+    model::page_t p;
+    p.media_box = model::rect_t{ 0, 0, 612, 792 };
+
+    // Absent -> MediaBox.
+    BOOST_TEST((*model::effective_crop_box(p) == model::rect_t{ 0, 0, 612, 792 }));
+
+    // Larger than MediaBox -> clipped to MediaBox.
+    p.crop_box = model::rect_t{ 0, 0, 792, 1224 };
+    BOOST_TEST((*model::effective_crop_box(p) == model::rect_t{ 0, 0, 612, 792 }));
+
+    // Partial overlap -> intersection.
+    p.crop_box = model::rect_t{ 100, -50, 700, 500 };
+    BOOST_TEST((*model::effective_crop_box(p) == model::rect_t{ 100, 0, 612, 500 }));
+
+    // Disjoint -> falls back to MediaBox.
+    p.crop_box = model::rect_t{ 700, 800, 900, 1000 };
+    BOOST_TEST((*model::effective_crop_box(p) == model::rect_t{ 0, 0, 612, 792 }));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

@@ -66,7 +66,7 @@ int main(int argc, char **argv)
 
         for (size_t i = 0; i < ps.size(); ++i) {
             const auto &p = ps[i];
-            const auto crop = p.crop_box ? p.crop_box : p.media_box;
+            const auto crop = model::effective_crop_box(p);
             const auto bytes = model::contents(*doc, p);
 
             std::printf("%zu %d %d media:%s crop:%s rot:%d ",

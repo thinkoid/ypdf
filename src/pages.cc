@@ -5,6 +5,7 @@
 
 #include <ypdf/stream/decode.hh>
 
+#include <algorithm>
 #include <unordered_set>
 
 namespace ypdf::model {
@@ -154,6 +155,34 @@ pages(doc_t &doc)
 
     walk(doc, root_ref, *root_pages, inherited_t{}, visited, out);
     return out;
+}
+
+std::optional< rect_t >
+effective_crop_box(const page_t &page)
+{
+    auto norm = [](const rect_t &r) {
+        return rect_t{ std::min(r.x1, r.x2), std::min(r.y1, r.y2),
+                       std::max(r.x1, r.x2), std::max(r.y1, r.y2) };
+    };
+
+    if (!page.media_box)
+        return page.crop_box ? std::optional< rect_t >(norm(*page.crop_box))
+                             : std::nullopt;
+
+    const rect_t m = norm(*page.media_box);
+    if (!page.crop_box)
+        return m;
+
+    const rect_t c = norm(*page.crop_box);
+    const double x1 = std::max(m.x1, c.x1);
+    const double y1 = std::max(m.y1, c.y1);
+    const double x2 = std::min(m.x2, c.x2);
+    const double y2 = std::min(m.y2, c.y2);
+
+    if (x1 < x2 && y1 < y2)
+        return rect_t{ x1, y1, x2, y2 };
+
+    return m;
 }
 
 std::optional< std::string >
