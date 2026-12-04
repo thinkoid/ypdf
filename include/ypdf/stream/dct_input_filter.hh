@@ -5,6 +5,8 @@
 
 #include <ypdf/detail/defs.hh>
 
+#include <csetjmp>
+#include <stdexcept>
 #include <vector>
 
 #include <boost/iostreams/concepts.hpp>
@@ -36,7 +38,29 @@ private:
         void (*term_callback)(jpeg_decompress_struct *);
     };
 
+    struct jpeg_custom_error_mgr
+    {
+        jpeg_error_mgr pub;
+        std::jmp_buf   jmp;
+        char           msg[JMSG_LENGTH_MAX];
+    };
+
 public:
+    dct_input_filter_t() = default;
+
+    // Boost.Iostreams copies filters when assembling chains; a freshly copied
+    // filter starts clean so two instances never share or double-destroy ctx_.
+    dct_input_filter_t(const dct_input_filter_t &) {}
+    dct_input_filter_t &operator=(const dct_input_filter_t &)
+    {
+        cleanup();
+        eof_ = false;
+        init_ = false;
+        return *this;
+    }
+
+    ~dct_input_filter_t() { cleanup(); }
+
     template< typename Source >
     int get(Source &source)
     {
@@ -46,10 +70,32 @@ public:
     template< typename Source >
     void close(Source &)
     {
+        cleanup();
         eof_ = true;
     }
 
 private:
+    void cleanup()
+    {
+        if (active_) {
+            jpeg_destroy_decompress(&ctx_);
+            active_ = false;
+        }
+        init_ = false;
+        decoded_buffer_.clear();
+        encoded_buffer_.clear();
+        iter_ = decoded_buffer_.end();
+    }
+
+    static void on_error_exit(j_common_ptr cinfo)
+    {
+        auto *err = reinterpret_cast< jpeg_custom_error_mgr * >(cinfo->err);
+        (*cinfo->err->format_message)(cinfo, err->msg);
+        std::longjmp(err->jmp, 1);
+    }
+
+    static void on_output_message(j_common_ptr) {}
+
     template< typename Source >
     int do_get(Source &source)
     {
@@ -58,6 +104,13 @@ private:
 
         if (iter_ == decoded_buffer_.end()) {
             if (ctx_.output_scanline < ctx_.output_height) {
+                if (setjmp(err_.jmp)) {
+                    const std::string msg = err_.msg;
+                    cleanup();
+                    eof_ = true;
+                    throw std::runtime_error("dct_input_filter: " + msg);
+                }
+
                 {
                     uint8_t *line = decoded_buffer_.data();
                     jpeg_read_scanlines(&ctx_, &line, 1);
@@ -67,6 +120,7 @@ private:
             }
 
             if (iter_ == decoded_buffer_.end()) {
+                cleanup();
                 return eof_ = true, EOF;
             }
         }
@@ -88,6 +142,16 @@ private:
         for (int c;
              EOF != (c = bios::get(source)) && iter != encoded_buffer_.end(); ) {
             *iter++ = c;
+        }
+
+        if (iter == encoded_buffer_.begin()) {
+            // Synthesize EOI so libjpeg exits cleanly on truncated input
+            // instead of spinning on a 0-byte buffer.
+            encoded_buffer_[0] = 0xff;
+            encoded_buffer_[1] = JPEG_EOI;
+            src_.pub.next_input_byte = encoded_buffer_.data();
+            src_.pub.bytes_in_buffer = 2;
+            return 1;
         }
 
         src_.pub.next_input_byte = encoded_buffer_.data();
@@ -167,8 +231,20 @@ private:
     template< typename Source >
     void init(Source &source)
     {
-        ctx_.err = jpeg_std_error(&err_);
+        ctx_.err = jpeg_std_error(&err_.pub);
+        err_.pub.error_exit     = &this_type::on_error_exit;
+        err_.pub.output_message = &this_type::on_output_message;
+        err_.msg[0]             = '\0';
+
+        if (setjmp(err_.jmp)) {
+            const std::string msg = err_.msg;
+            cleanup();
+            eof_ = true;
+            throw std::runtime_error("dct_input_filter: " + msg);
+        }
+
         jpeg_create_decompress(&ctx_);
+        active_ = true;
 
         ctx_.src = reinterpret_cast< jpeg_source_mgr * >(&src_);
 
@@ -197,14 +273,14 @@ private:
     }
 
 private:
-    jpeg_decompress_struct ctx_;
-    jpeg_custom_source_mgr src_;
-    jpeg_error_mgr err_;
+    jpeg_decompress_struct ctx_{};
+    jpeg_custom_source_mgr src_{};
+    jpeg_custom_error_mgr  err_{};
 
     std::vector< uint8_t > encoded_buffer_, decoded_buffer_;
-    std::vector< uint8_t >::const_iterator iter_;
+    std::vector< uint8_t >::const_iterator iter_ = decoded_buffer_.end();
 
-    bool eof_ = false, init_ = false;
+    bool eof_ = false, init_ = false, active_ = false;
 };
 
 } // namespace ypdf::iostreams

@@ -461,17 +461,13 @@ no rendering, no decryption, no class hierarchy.
     =/MediaBox= when absent or disjoint); adopted in =tools/page-dump.cc= and
     covered by =effective_crop_box_clipping= in =tests/pages.cc=.
 
-- [ ] Guard =libjpeg= error exit and cleanup in =dct_input_filter_t=.
-  - Source: =include/ypdf/stream/dct_input_filter.hh:170-171,47-50=.
-  - =jpeg_std_error()= installs libjpeg's default =error_exit= handler, which
-    calls =exit(1)= on corrupt JPEG streams instead of throwing into
-    =decode()='s error boundary; =jpeg_destroy_decompress()= is also not called
-    on close/destruction.
-  - Fix: install a custom =error_exit= with =setjmp=/=longjmp= (converting
-    fatal libjpeg errors to =std::runtime_error=) and release the decompress
-    struct in =close()= / destructor.
-  - Check: corrupt-JPEG test in =tests/decode_test.cc= returns =nullopt=
-    instead of terminating the process.
+- [X] Guard =libjpeg= error exit and cleanup in =dct_input_filter_t=.
+  - DONE: installed a custom =error_exit= (=setjmp=/=longjmp= ->
+    =std::runtime_error=) and silent =output_message= in
+    =include/ypdf/stream/dct_input_filter.hh=, added =jpeg_destroy_decompress=
+    in =cleanup()= (called from =close()=, destructor, EOF, and error paths),
+    synthesized =JPEG_EOI= on truncated input, and added
+    =corrupt_dct_rejected_cleanly= in =tests/decode_test.cc=.
 
 * Design constraints
 

@@ -262,4 +262,15 @@ BOOST_AUTO_TEST_CASE(lzw_early_change_zero_via_decode)
     BOOST_TEST(*out == expected);
 }
 
+// Corrupt JPEG data must fail cleanly with nullopt instead of letting
+// libjpeg's default error_exit terminate the process.
+BOOST_AUTO_TEST_CASE(corrupt_dct_rejected_cleanly)
+{
+    auto out = ypdf::stream::decode(with_filter("/DCTDecode"), "not a jpeg");
+    BOOST_TEST(!out.has_value());
+
+    auto empty = ypdf::stream::decode(with_filter("/DCTDecode"), "");
+    BOOST_TEST(!empty.has_value());
+}
+
 BOOST_AUTO_TEST_SUITE_END()
