@@ -14,6 +14,8 @@
 //   gg / G / <N>G          : first / last / page N
 //   Tab                    : toggle document outline (TOC) overlay
 //   Click link             : follow internal PDF link
+//   Left-drag / y          : select text (auto-copied to clipboard) / yank
+//   Middle/Right-drag      : drag-pan page
 //   Ctrl-O / Ctrl-I        : jump backward / forward in jump history
 //   a / s / + / - / 0      : fit-page / fit-width / zoom in / out / 100%
 //   r / R                  : rotate +90 / -90 degrees
@@ -72,7 +74,8 @@ struct viewer_t
     SDL_Texture  *toc_tex    = nullptr;
     SDL_Cursor   *cur_arrow  = nullptr;
     SDL_Cursor   *cur_hand   = nullptr;
-    bool          hand_cursor = false;
+    SDL_Cursor   *cur_move   = nullptr;
+    int           cursor_kind = 0; // 0=arrow, 1=hand, 2=move
 
     int page_idx     = 0;
     int extra_rotate = 0;
@@ -108,6 +111,31 @@ struct viewer_t
     std::vector< int >                  jump_hist;
     int                                 jump_pos = -1;
 
+    // Text selection & mouse drag-pan state.
+    int                 page_text_idx = -1;
+    render::page_text_t page_text;
+    bool                selecting = false;
+    bool                sel_dragged = false;
+    int                 sel_down_rx = 0, sel_down_ry = 0;
+    int                 sel_anchor_g = -1;
+    int                 sel_end_g    = -1;
+    bool                panning = false;
+    int                 pan_last_rx = 0, pan_last_ry = 0;
+
+    // 5-page LRU rendered-surface cache + idle adjacent-page prefetch.
+    struct cache_entry_t
+    {
+        int                           page_idx = -1;
+        int                           dpi_x10  = 0;
+        int                           rot      = 0;
+        render::surface_t             surf;
+        std::vector< render::link_t > links;
+        uint64_t                      stamp    = 0;
+    };
+    static constexpr size_t      kMaxPageCache = 5;
+    std::vector< cache_entry_t > page_cache;
+    uint64_t                     cache_clock = 0;
+
     bool dirty_page   = true;
     bool dirty_status = true;
     bool running      = true;
@@ -126,6 +154,7 @@ struct viewer_t
         if (toc_tex) SDL_DestroyTexture(toc_tex);
         if (cur_arrow) SDL_FreeCursor(cur_arrow);
         if (cur_hand) SDL_FreeCursor(cur_hand);
+        if (cur_move) SDL_FreeCursor(cur_move);
         if (ren) SDL_DestroyRenderer(ren);
         if (win) SDL_DestroyWindow(win);
     }
@@ -157,6 +186,7 @@ struct viewer_t
 
         cur_arrow = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_ARROW);
         cur_hand  = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_HAND);
+        cur_move  = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_SIZEALL);
 
         return true;
     }
@@ -326,15 +356,175 @@ struct viewer_t
         return -1;
     }
 
+    void set_cursor_kind(int kind)
+    {
+        if (kind == cursor_kind)
+            return;
+        cursor_kind = kind;
+        SDL_Cursor *c = (kind == 1) ? cur_hand
+                      : (kind == 2) ? cur_move
+                                    : cur_arrow;
+        if (c)
+            SDL_SetCursor(c);
+    }
+
     void set_hand_cursor(bool on)
     {
-        if (on == hand_cursor)
+        set_cursor_kind(on ? 1 : 0);
+    }
+
+    void ensure_page_text()
+    {
+        if (page_text_idx == page_idx)
             return;
-        hand_cursor = on;
-        if (on && cur_hand)
-            SDL_SetCursor(cur_hand);
-        else if (!on && cur_arrow)
-            SDL_SetCursor(cur_arrow);
+        page_text = render::extract_page_text(doc, pages[size_t(page_idx)], fonts);
+        page_text_idx = page_idx;
+    }
+
+    void clear_selection()
+    {
+        selecting = false;
+        sel_dragged = false;
+        sel_anchor_g = -1;
+        sel_end_g = -1;
+    }
+
+    bool has_selection() const
+    {
+        return sel_anchor_g >= 0 && sel_end_g >= 0 &&
+               page_text_idx == page_idx && !page_text.glyphs.empty();
+    }
+
+    int nearest_glyph_at_renderer(int rx, int ry)
+    {
+        ensure_page_text();
+        if (page_text.glyphs.empty() || surf_w <= 0 || surf_h <= 0)
+            return -1;
+
+        int ox = 0, oy = 0;
+        page_origin(ox, oy);
+        const double sx = std::clamp(double(rx - ox), 0.0, double(surf_w));
+        const double sy = std::clamp(double(ry - oy), 0.0, double(surf_h));
+        double px = 0.0, py = 0.0;
+        if (!surface_to_pdf(sx, sy, px, py))
+            return -1;
+
+        int best = -1;
+        double best_score = 1e30;
+        for (size_t i = 0; i < page_text.glyphs.size(); ++i) {
+            const auto &r = page_text.glyphs[i].rect;
+            if (px >= r.x1 && px <= r.x2 && py >= r.y1 && py <= r.y2)
+                return int(i);
+            const double cx = 0.5 * (r.x1 + r.x2);
+            const double cy = 0.5 * (r.y1 + r.y2);
+            // Weight vertical distance higher so horizontal drags lock to a line.
+            const double score = std::abs(py - cy) * 8.0 + std::abs(px - cx);
+            if (score < best_score) {
+                best_score = score;
+                best = int(i);
+            }
+        }
+        return best;
+    }
+
+    void copy_selection()
+    {
+        if (!has_selection())
+            return;
+        const int n = int(page_text.glyphs.size());
+        const int lo = std::clamp(std::min(sel_anchor_g, sel_end_g), 0, n - 1);
+        const int hi = std::clamp(std::max(sel_anchor_g, sel_end_g), 0, n - 1);
+        const size_t b0 = page_text.glyphs[size_t(lo)].byte_start;
+        const size_t b1 = page_text.glyphs[size_t(hi)].byte_start +
+                          page_text.glyphs[size_t(hi)].byte_len;
+        if (b0 < b1 && b1 <= page_text.text.size()) {
+            const std::string clip = page_text.text.substr(b0, b1 - b0);
+            if (SDL_SetClipboardText(clip.c_str()) == 0) {
+                status_msg = "copied " + std::to_string(clip.size()) + " bytes";
+                dirty_status = true;
+            }
+        }
+    }
+
+    double compute_dpi_for(int pidx) const
+    {
+        if (fit == fit_mode_t::manual)
+            return manual_dpi;
+        const auto &p = pages[size_t(pidx)];
+        const auto box = model::effective_crop_box(p);
+        if (!box)
+            return 150.0;
+        const int rot = (((p.rotate + extra_rotate) % 360) + 360) % 360;
+        const bool swapped = (rot == 90 || rot == 270);
+        const double pw = swapped ? (box->y2 - box->y1) : (box->x2 - box->x1);
+        const double ph = swapped ? (box->x2 - box->x1) : (box->y2 - box->y1);
+        if (pw <= 0.0 || ph <= 0.0)
+            return 150.0;
+        int vw = 1, vh = 1;
+        viewport_size(vw, vh);
+        const double avail_w = std::max(64.0, double(vw - 2 * kMargin));
+        const double avail_h = std::max(64.0, double(vh - 2 * kMargin));
+        const double scale =
+            (fit == fit_mode_t::width) ? (avail_w / pw)
+                                       : std::min(avail_w / pw, avail_h / ph);
+        return std::clamp(scale * 72.0, 18.0, 600.0);
+    }
+
+    cache_entry_t *cache_find(int pidx, int dpi_x10, int rot)
+    {
+        for (auto &e : page_cache) {
+            if (e.page_idx == pidx && e.dpi_x10 == dpi_x10 && e.rot == rot) {
+                e.stamp = ++cache_clock;
+                return &e;
+            }
+        }
+        return nullptr;
+    }
+
+    void cache_store(int pidx, int dpi_x10, int rot,
+                     render::surface_t surf, std::vector< render::link_t > links)
+    {
+        if (auto *e = cache_find(pidx, dpi_x10, rot)) {
+            e->surf = std::move(surf);
+            e->links = std::move(links);
+            return;
+        }
+        if (page_cache.size() >= kMaxPageCache) {
+            auto oldest = std::min_element(
+                page_cache.begin(), page_cache.end(),
+                [](const cache_entry_t &a, const cache_entry_t &b) {
+                    return a.stamp < b.stamp;
+                });
+            *oldest = cache_entry_t{ pidx, dpi_x10, rot, std::move(surf),
+                                     std::move(links), ++cache_clock };
+        } else {
+            page_cache.push_back(cache_entry_t{ pidx, dpi_x10, rot, std::move(surf),
+                                                std::move(links), ++cache_clock });
+        }
+    }
+
+    void prefetch_one_neighbor()
+    {
+        if (toc_open || pages.size() <= 1)
+            return;
+        const int cands[2] = { page_idx + 1, page_idx - 1 };
+        for (int p : cands) {
+            if (p < 0 || p >= int(pages.size()))
+                continue;
+            const double dpi = compute_dpi_for(p);
+            const int dpi_x10 = int(std::lround(dpi * 10.0));
+            const int rot = (((pages[size_t(p)].rotate + extra_rotate) % 360) + 360) % 360;
+            if (cache_find(p, dpi_x10, rot))
+                continue;
+            render::options_t opts;
+            opts.dpi          = dpi;
+            opts.extra_rotate = extra_rotate;
+            opts.verbose      = false;
+            auto surf  = render::render_page(doc, pages[size_t(p)], opts, &fonts, nullptr);
+            auto links = render::extract_page_links(doc, pages[size_t(p)], pages);
+            cache_store(p, dpi_x10, rot, std::move(surf), std::move(links));
+            return; // one neighbor per idle tick
+        }
     }
 
     void scroll_to_rect(const model::rect_t &r)
@@ -401,27 +591,51 @@ struct viewer_t
                 hls.push_back(render::highlight_t{ r, active });
         }
 
-        const auto surf = render::render_page(
-            doc, pages[size_t(page_idx)], opts, &fonts,
-            hls.empty() ? nullptr : &hls);
-        page_links = render::extract_page_links(doc, pages[size_t(page_idx)], pages);
+        const int dpi_x10 = int(std::lround(cur_dpi * 10.0));
+        const int rot = (((pages[size_t(page_idx)].rotate + extra_rotate) % 360) + 360) % 360;
+
+        render::surface_t local_surf;
+        const render::surface_t *surf_ptr = nullptr;
+
+        if (hls.empty()) {
+            if (auto *ce = cache_find(page_idx, dpi_x10, rot)) {
+                surf_ptr   = &ce->surf;
+                page_links = ce->links;
+            } else {
+                auto s = render::render_page(
+                    doc, pages[size_t(page_idx)], opts, &fonts, nullptr);
+                page_links = render::extract_page_links(doc, pages[size_t(page_idx)], pages);
+                cache_store(page_idx, dpi_x10, rot, std::move(s), page_links);
+                if (auto *stored = cache_find(page_idx, dpi_x10, rot))
+                    surf_ptr = &stored->surf;
+            }
+        } else {
+            local_surf = render::render_page(
+                doc, pages[size_t(page_idx)], opts, &fonts, &hls);
+            page_links = render::extract_page_links(doc, pages[size_t(page_idx)], pages);
+            surf_ptr = &local_surf;
+        }
 
         if (page_tex) {
             SDL_DestroyTexture(page_tex);
             page_tex = nullptr;
         }
 
-        if (!surf.empty()) {
+        if (surf_ptr && !surf_ptr->empty()) {
             page_tex = SDL_CreateTexture(
                 ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC,
-                surf.width, surf.height);
+                surf_ptr->width, surf_ptr->height);
             if (page_tex)
-                SDL_UpdateTexture(page_tex, nullptr, surf.pixels.data(), surf.stride);
-            surf_w = surf.width;
-            surf_h = surf.height;
+                SDL_UpdateTexture(page_tex, nullptr, surf_ptr->pixels.data(),
+                                  surf_ptr->stride);
+            surf_w = surf_ptr->width;
+            surf_h = surf_ptr->height;
         } else {
             surf_w = surf_h = 0;
         }
+
+        if (page_text_idx != page_idx)
+            clear_selection();
 
         if (pending_focus_rect) {
             scroll_to_rect(*pending_focus_rect);
@@ -788,6 +1002,29 @@ struct viewer_t
             SDL_SetRenderDrawColor(ren, 0x10, 0x10, 0x10, 0xff);
             SDL_Rect border{ x - 1, y - 1, surf_w + 2, surf_h + 2 };
             SDL_RenderDrawRect(ren, &border);
+
+            // Live translucent blue overlay for selected glyphs.
+            if (has_selection()) {
+                const int n = int(page_text.glyphs.size());
+                const int lo = std::clamp(std::min(sel_anchor_g, sel_end_g), 0, n - 1);
+                const int hi = std::clamp(std::max(sel_anchor_g, sel_end_g), 0, n - 1);
+                SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(ren, 0x33, 0x8c, 0xff, 0x55);
+                for (int i = lo; i <= hi; ++i) {
+                    const auto &r = page_text.glyphs[size_t(i)].rect;
+                    double sx1 = 0, sy1 = 0, sx2 = 0, sy2 = 0;
+                    if (!pdf_to_surface(r.x1, r.y1, sx1, sy1) ||
+                        !pdf_to_surface(r.x2, r.y2, sx2, sy2))
+                        continue;
+                    const int rx1 = x + int(std::floor(std::min(sx1, sx2)));
+                    const int ry1 = y + int(std::floor(std::min(sy1, sy2)));
+                    const int rx2 = x + int(std::ceil(std::max(sx1, sx2)));
+                    const int ry2 = y + int(std::ceil(std::max(sy1, sy2)));
+                    SDL_Rect sr{ rx1, ry1, std::max(1, rx2 - rx1), std::max(1, ry2 - ry1) };
+                    SDL_RenderFillRect(ren, &sr);
+                }
+                SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_NONE);
+            }
         }
 
         if (toc_open && toc_tex && toc_w > 0 && toc_h > 0) {
@@ -1033,7 +1270,11 @@ struct viewer_t
             break;
 
         case SDLK_ESCAPE:
-            if (!hits.empty()) {
+            if (has_selection()) {
+                clear_selection();
+                status_msg.clear();
+                dirty_status = true;
+            } else if (!hits.empty()) {
                 hits.clear();
                 hit_idx = -1;
                 search_query.clear();
@@ -1174,6 +1415,10 @@ struct viewer_t
             dirty_page = true;
             break;
 
+        case SDLK_y:
+            copy_selection();
+            break;
+
         case SDLK_r:
             extra_rotate = (extra_rotate + (shift ? 270 : 90)) % 360;
             dirty_page = true;
@@ -1231,15 +1476,37 @@ struct viewer_t
                     }
                     break;
 
-                case SDL_MOUSEMOTION:
-                    set_hand_cursor(link_at_window_pos(ev.motion.x, ev.motion.y) >= 0);
-                    break;
+                case SDL_MOUSEMOTION: {
+                    int rx = 0, ry = 0;
+                    window_to_renderer(ev.motion.x, ev.motion.y, rx, ry);
+                    if (panning) {
+                        scroll_x -= (rx - pan_last_rx);
+                        scroll_y -= (ry - pan_last_ry);
+                        clamp_scroll();
+                        pan_last_rx = rx;
+                        pan_last_ry = ry;
+                    } else if (selecting) {
+                        if (!sel_dragged &&
+                            (std::abs(rx - sel_down_rx) >= 4 ||
+                             std::abs(ry - sel_down_ry) >= 4)) {
+                            sel_dragged = true;
+                            sel_anchor_g = nearest_glyph_at_renderer(sel_down_rx, sel_down_ry);
+                        }
+                        if (sel_dragged && sel_anchor_g >= 0) {
+                            const int g = nearest_glyph_at_renderer(rx, ry);
+                            if (g >= 0)
+                                sel_end_g = g;
+                        }
+                    } else {
+                        set_hand_cursor(link_at_window_pos(ev.motion.x, ev.motion.y) >= 0);
+                    }
+                } break;
 
-                case SDL_MOUSEBUTTONDOWN:
+                case SDL_MOUSEBUTTONDOWN: {
+                    int rx = 0, ry = 0;
+                    window_to_renderer(ev.button.x, ev.button.y, rx, ry);
                     if (ev.button.button == SDL_BUTTON_LEFT) {
                         if (toc_open) {
-                            int rx = 0, ry = 0;
-                            window_to_renderer(ev.button.x, ev.button.y, rx, ry);
                             if (rx >= toc_w) {
                                 toc_open = false;
                                 dirty_status = true;
@@ -1257,6 +1524,30 @@ struct viewer_t
                                 }
                             }
                         } else {
+                            clear_selection();
+                            selecting = true;
+                            sel_dragged = false;
+                            sel_down_rx = rx;
+                            sel_down_ry = ry;
+                        }
+                    } else if (!toc_open &&
+                               (ev.button.button == SDL_BUTTON_MIDDLE ||
+                                ev.button.button == SDL_BUTTON_RIGHT)) {
+                        panning = true;
+                        pan_last_rx = rx;
+                        pan_last_ry = ry;
+                        set_cursor_kind(2);
+                    }
+                } break;
+
+                case SDL_MOUSEBUTTONUP:
+                    if (ev.button.button == SDL_BUTTON_LEFT && selecting) {
+                        const bool dragged = sel_dragged;
+                        selecting = false;
+                        if (dragged && has_selection()) {
+                            copy_selection();
+                        } else {
+                            clear_selection();
                             const int target = link_at_window_pos(ev.button.x, ev.button.y);
                             if (target >= 0) {
                                 record_jump(page_idx);
@@ -1264,6 +1555,11 @@ struct viewer_t
                                 set_hand_cursor(false);
                             }
                         }
+                    } else if ((ev.button.button == SDL_BUTTON_MIDDLE ||
+                                ev.button.button == SDL_BUTTON_RIGHT) && panning) {
+                        panning = false;
+                        set_cursor_kind(
+                            link_at_window_pos(ev.button.x, ev.button.y) >= 0 ? 1 : 0);
                     }
                     break;
 
@@ -1288,8 +1584,12 @@ struct viewer_t
                 }
             } while (running && SDL_PollEvent(&ev));
 
-            if (running)
+            if (running) {
                 draw();
+                // While idle, prefetch one adjacent page into the LRU cache.
+                if (!SDL_PollEvent(nullptr))
+                    prefetch_one_neighbor();
+            }
         }
     }
 };

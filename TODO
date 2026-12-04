@@ -581,38 +581,55 @@ no rendering, no decryption, no class hierarchy.
 
 ** Occasional (specific families of PDFs)
 
-- [ ] Support Type 3 fonts (glyph drawing procedures).
+- [X] Support Type 3 fonts (glyph drawing procedures).
   - Source: =render/font.{hh,cc}=, =render/render.cc=.
-  - Older TeX/=dvips= papers, specialty math symbols, and scanned-typeset docs.
-  - Fix: execute =/CharProcs= streams under =/FontMatrix= for =/Subtype /Type3=.
-  - Check: unit test in =render/render_test.cc= + =xrender-oracle.sh=.
+  - DONE: loaded =/FontMatrix=, =/CharProcs=, and =/Resources= for
+    =/Subtype /Type3=, executed CharProc streams with =d0= (colored) and =d1=
+    (uncolored, inheriting text fill color), and emitted UTF-8 text/glyph boxes
+    for search and selection.  Covered by =type3_font_render_and_extract= in
+    =render/render_test.cc=.
 
-- [ ] Viewer: text selection / clipboard copy and mouse drag-pan.
+- [X] Viewer: text selection / clipboard copy and mouse drag-pan.
   - Source: =viewer/main.cc=.
-  - Fix: map pointer drag to glyph rects (=extract_page_text=) and copy via
-    =SDL_SetClipboardText()=; middle/left drag-pan when zoomed.
+  - DONE: left-drag selects glyphs in reading order with live blue highlight
+    overlay and auto-copies UTF-8 via =SDL_SetClipboardText()= (=y= re-yanks,
+    =Esc= clears); middle/right-drag pans with move cursor; plain left-click
+    still follows internal links.
 
-- [ ] Viewer: adjacent-page prefetch cache and =meson install= target for
+- [X] Viewer: adjacent-page prefetch cache and =meson install= target for
   =ypdf-view=.
   - Source: =viewer/main.cc=, =viewer/meson.build=.
+  - DONE: added 5-page LRU rendered-surface cache in =viewer/main.cc= with
+    idle-time adjacent-page (=+1= / =-1=) prefetch; verified =meson install=
+    installs =ypdf-view= and =ypdf-render=.
 
-- [ ] Support PDF tiling patterns (=/Pattern= color space, =/PatternType 1=).
+- [X] Support PDF tiling patterns (=/Pattern= color space, =/PatternType 1=).
   - Source: =render/render.cc=.
-  - Affects =dflt-stroke-after-fill.pdf= (=ssim=0.5942=), hatched plots, and
-    CAD drawings.
-  - Fix: parse =/Resources /Pattern= dicts and back =scn=/=SCN= with a repeating
-    Cairo surface pattern (=CAIRO_EXTEND_REPEAT=).
-  - Check: =tools/xrender-oracle.sh= on =dflt-stroke-after-fill.pdf=.
+  - DONE: rendered colored (=/PaintType 1=) and uncolored (=/PaintType 2=,
+    tinted via =scn=/=SCN= base-space operands) repeating Cairo surface patterns
+    with =/BBox=, =/XStep=, =/YStep=, and exact device-to-pattern =/Matrix=.
+    =dflt-stroke-after-fill.pdf= jumped from =ssim=0.5942 mae=0.3739= to
+    =ssim=0.8469 mae=0.0109=, and =mupdf-tests/pdf= jumped from
+    =mean-ssim=0.7959 mae=0.0863= to =mean-ssim=0.8257 mae=0.0589=
+    (=>=0.95=: =27 -> 38=, clearing =Bug6901014_org_chromium_ANn03F= and all
+    three =Bug6901014_CityMap-evince= PDFs from the bottom 20).  Covered by
+    =tiling_patterns_and_lab_colorspace= in =render/render_test.cc=.
 
-- [ ] Support text clipping modes (=Tr= 4-7).
+- [X] Support text clipping modes (=Tr= 4-7).
   - Source: =render/render.cc=.
-  - Fix: accumulate glyph paths into the current clipping path when =Tr= is
-    4, 5, 6, or 7.
+  - DONE: accumulated device-space glyph outlines across =BT ... ET= for
+    =Tr= 4-7 and intersected via =cairo_clip()= on =ET= (with RAII cleanup in
+    =~gfx_t()=).  Covered by =text_clip_mode_tr7= in =render/render_test.cc=.
 
-- [ ] True ICC profile / Lab / JPX YCC color conversion.
+- [-] True ICC profile / Lab / JPX YCC color conversion.
   - Source: =render/image.cc=, =render/render.cc=.
-  - Affects subtle hue shifts in ICC/CMYK photography and
-    =j2kp4-file*-ycc*.pdf=.
+  - [X] CIE =/Lab= -> sRGB (with Bradford D50->D65 adaptation and =/WhitePoint=
+    / =/Range= / default =/Decode=) implemented in both =render/image.cc= and
+    =render/render.cc=; lifted =xpdf-corpus/solid= to =mean-ssim=0.9984=,
+    =254/264 >=0.99=.  Covered by =tiling_patterns_and_lab_colorspace= in
+    =render/render_test.cc=.
+  - [ ] True ICC profile transforms (e.g., via =lcms2=) and JPX e-sYCC/YCbCr
+    conversion (=j2kp4-file*-ycc*.pdf=).
 
 ** Rare / Specialized
 
