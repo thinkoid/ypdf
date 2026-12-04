@@ -513,4 +513,23 @@ BOOST_AUTO_TEST_CASE(resolve_and_resolve_stream)
     BOOST_TEST(!ypdf::model::resolve_stream(*doc, ast::at(*root, "/Cycle")).has_value());
 }
 
+// Leading bytes before %PDF- (within the first 1024 bytes, ISO 32000-2 §7.5.2):
+// xref offsets are relative to the %PDF- header, so load() slices from there.
+BOOST_AUTO_TEST_CASE(offset_start_before_pdf_header)
+{
+    pdf_builder b;
+    b.add(1, "<< /Type /Catalog >>");
+    const std::string pdf = "# leading junk before header\r\n" + b.finish(2, 1);
+
+    auto doc = ypdf::model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_REQUIRE(bool(doc));
+
+    const auto *root = ypdf::model::resolve_if< ast::dict_t >(
+        *doc, doc->trailer, "/Root");
+    BOOST_REQUIRE(root != nullptr);
+    const auto *type = ast::get_if< ast::name_t >(*root, "/Type");
+    BOOST_REQUIRE(type != nullptr);
+    BOOST_TEST(*type == "/Catalog");
+}
+
 BOOST_AUTO_TEST_SUITE_END()

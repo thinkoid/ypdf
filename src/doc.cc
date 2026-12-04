@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <iterator>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -416,11 +417,26 @@ load_scan(const char *first, const char *last)
                   std::move(trailer) };
 }
 
+// Locate the "%PDF-" header within the first 1024 bytes (ISO 32000-2 §7.5.2):
+// cross-reference offsets are relative to the header start when a file carries
+// leading bytes.  Falls back to <first> if no header is present.
+const char *
+find_pdf_header(const char *first, const char *last)
+{
+    static constexpr std::string_view magic = "%PDF-";
+    const std::ptrdiff_t n = std::distance(first, last);
+    const char *limit = first + std::min< std::ptrdiff_t >(n, 1024);
+    const char *pos = std::search(first, limit, magic.begin(), magic.end());
+    return pos != limit ? pos : first;
+}
+
 } // namespace
 
 std::optional< doc_t >
 load(const char *first, const char *last)
 {
+    first = find_pdf_header(first, last);
+
     if (auto doc = load_xrefs(first, last))
         return doc;
 
