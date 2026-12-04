@@ -14,8 +14,8 @@
 //   a / s / + / - / 0      : fit-page / fit-width / zoom in / out / 100%
 //   r / R                  : rotate +90 / -90 degrees
 //   :                      : command bar (:N jump to page, :q quit)
-//   / / ?                  : search prompt (wired for Milestone 2b)
-//   q / Esc                : quit (Esc cancels active prompt first)
+//   / / ? / n / N          : vim forward/backward search & next/prev match
+//   q / Esc                : quit (Esc cancels prompt or clears search first)
 //
 
 #include "render.hh"
@@ -56,6 +56,7 @@ struct viewer_t
 {
     model::doc_t                &doc;
     std::vector< model::page_t > pages;
+    render::font_cache_t         fonts;
     std::string                  filename;
     bool                         verbose = false;
 
@@ -78,6 +79,11 @@ struct viewer_t
     std::string  status_msg;
     std::string  count_buf;
     bool         pending_g = false;
+
+    std::string                       search_query;
+    bool                              search_backward = false;
+    std::vector< render::search_hit_t > hits;
+    int                               hit_idx = -1;
 
     bool dirty_page   = true;
     bool dirty_status = true;
@@ -182,7 +188,18 @@ struct viewer_t
         opts.extra_rotate = extra_rotate;
         opts.verbose      = verbose;
 
-        const auto surf = render::render_page(doc, pages[size_t(page_idx)], opts);
+        std::vector< render::highlight_t > hls;
+        for (size_t i = 0; i < hits.size(); ++i) {
+            if (hits[i].page_idx != page_idx)
+                continue;
+            const bool active = (int(i) == hit_idx);
+            for (const auto &r : hits[i].rects)
+                hls.push_back(render::highlight_t{ r, active });
+        }
+
+        const auto surf = render::render_page(
+            doc, pages[size_t(page_idx)], opts, &fonts,
+            hls.empty() ? nullptr : &hls);
         if (page_tex) {
             SDL_DestroyTexture(page_tex);
             page_tex = nullptr;
@@ -377,6 +394,74 @@ struct viewer_t
         dirty_status = true;
     }
 
+    void focus_hit(int idx)
+    {
+        if (hits.empty() || idx < 0 || idx >= int(hits.size()))
+            return;
+
+        hit_idx = idx;
+        const int target_page = hits[size_t(hit_idx)].page_idx;
+        if (target_page != page_idx) {
+            page_idx = target_page;
+            scroll_x = 0;
+            scroll_y = 0;
+        }
+        dirty_page = true;
+        status_msg = std::string(search_backward ? "?" : "/") + search_query +
+                     "  [" + std::to_string(hit_idx + 1) + "/" +
+                     std::to_string(hits.size()) + "]";
+        dirty_status = true;
+    }
+
+    void run_search(const std::string &q, bool backward)
+    {
+        search_query    = q;
+        search_backward = backward;
+        hits            = render::search_document(doc, pages, fonts, q);
+
+        if (hits.empty()) {
+            hit_idx = -1;
+            status_msg = "pattern not found: " + q;
+            dirty_page = true;
+            dirty_status = true;
+            return;
+        }
+
+        int chosen = 0;
+        if (!backward) {
+            for (size_t i = 0; i < hits.size(); ++i) {
+                if (hits[i].page_idx >= page_idx) {
+                    chosen = int(i);
+                    break;
+                }
+            }
+        } else {
+            chosen = int(hits.size()) - 1;
+            for (int i = int(hits.size()) - 1; i >= 0; --i) {
+                if (hits[size_t(i)].page_idx <= page_idx) {
+                    chosen = i;
+                    break;
+                }
+            }
+        }
+
+        focus_hit(chosen);
+    }
+
+    void step_hit(int delta)
+    {
+        if (hits.empty()) {
+            if (!search_query.empty())
+                status_msg = "pattern not found: " + search_query;
+            dirty_status = true;
+            return;
+        }
+        const int dir = search_backward ? -delta : delta;
+        const int n = int(hits.size());
+        const int next = ((hit_idx + dir) % n + n) % n;
+        focus_hit(next);
+    }
+
     void exec_prompt()
     {
         const std::string cmd = prompt_buf;
@@ -400,10 +485,8 @@ struct viewer_t
             }
         } else if (prev == input_mode_t::search_fwd ||
                    prev == input_mode_t::search_bwd) {
-            if (!cmd.empty()) {
-                status_msg = "text search lands in Milestone 2b (\"" + cmd + "\")";
-                dirty_status = true;
-            }
+            if (!cmd.empty())
+                run_search(cmd, prev == input_mode_t::search_bwd);
         }
     }
 
@@ -452,7 +535,14 @@ struct viewer_t
             break;
 
         case SDLK_ESCAPE:
-            if (!count_buf.empty() || !status_msg.empty() || pending_g) {
+            if (!hits.empty()) {
+                hits.clear();
+                hit_idx = -1;
+                search_query.clear();
+                status_msg.clear();
+                dirty_page = true;
+                dirty_status = true;
+            } else if (!count_buf.empty() || !status_msg.empty() || pending_g) {
                 count_buf.clear();
                 status_msg.clear();
                 pending_g = false;
@@ -460,6 +550,10 @@ struct viewer_t
             } else {
                 running = false;
             }
+            break;
+
+        case SDLK_n:
+            step_hit(shift ? -1 : 1);
             break;
 
         case SDLK_SEMICOLON:
