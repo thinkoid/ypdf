@@ -188,7 +188,7 @@ resolve_cs(model::doc_t &doc, const ast::obj_t &obj,
     return false;
 }
 
-// Read one MSB-first bpc-bit sample from a byte-aligned scanline.
+// Read one MSB-first bpc-bit sample (1 <= bpc <= 16) from a byte-aligned scanline.
 uint32_t
 read_sample(const uint8_t *row, size_t sample_idx, int bpc)
 {
@@ -199,9 +199,18 @@ read_sample(const uint8_t *row, size_t sample_idx, int bpc)
 
     const size_t bit_pos  = sample_idx * size_t(bpc);
     const size_t byte_idx = bit_pos >> 3;
-    const int    shift    = 8 - int(bit_pos & 7u) - bpc;
-    const uint32_t mask   = (1u << bpc) - 1u;
-    return (uint32_t(row[byte_idx]) >> shift) & mask;
+    const int    bit_off  = int(bit_pos & 7u);
+
+    int bits = 8 - bit_off;
+    uint32_t acc = row[byte_idx] & ((1u << bits) - 1u);
+    size_t next = byte_idx + 1;
+
+    while (bits < bpc) {
+        acc = (acc << 8) | row[next++];
+        bits += 8;
+    }
+
+    return acc >> (bits - bpc);
 }
 
 void
@@ -314,10 +323,13 @@ decode_image(model::doc_t &doc, const ast::dict_t &dict,
         if (const bool *b = ast::get_if< bool >(*im))
             is_mask = *b;
 
+    const ast::obj_t *bo  = lookup2(doc, dict, "/BitsPerComponent", "/BPC");
+    const ast::obj_t *cso = lookup2(doc, dict, "/ColorSpace", "/CS");
+
     int bpc = is_mask ? 1 : 8;
-    if (const ast::obj_t *bo = lookup2(doc, dict, "/BitsPerComponent", "/BPC"))
+    if (bo)
         bpc = int(as_num(*bo, double(bpc)));
-    if (bpc != 1 && bpc != 2 && bpc != 4 && bpc != 8 && bpc != 16)
+    if (bpc < 1 || bpc > 16)
         return {};
 
     color_space_t cs;
@@ -325,28 +337,58 @@ decode_image(model::doc_t &doc, const ast::dict_t &dict,
         cs.kind = cs_kind_t::gray;
         cs.ncomp = 1;
         bpc = 1;
-    } else if (const ast::obj_t *cso = lookup2(doc, dict, "/ColorSpace", "/CS")) {
+    } else if (cso) {
         if (!resolve_cs(doc, *cso, resources, cs))
             return {};
     } else {
-        // JPXDecode streams may omit /ColorSpace; infer from decoded byte count.
+        // JPXDecode streams may omit /ColorSpace (ISO 32000-1 §7.4.9); use
+        // /Decode length as a hint first, then refine from decoded byte count.
         cs.kind = cs_kind_t::rgb;
         cs.ncomp = 3;
+        if (const ast::obj_t *do_ = lookup2(doc, dict, "/Decode", "/D")) {
+            if (const auto *da = ast::get_if< ast::array_t >(*do_)) {
+                if (da->size() == 2)      { cs.kind = cs_kind_t::gray; cs.ncomp = 1; }
+                else if (da->size() == 6) { cs.kind = cs_kind_t::rgb;  cs.ncomp = 3; }
+                else if (da->size() == 8) { cs.kind = cs_kind_t::cmyk; cs.ncomp = 4; }
+            }
+        }
     }
 
     const std::string data = decode_bytes(doc, dict, raw);
     if (data.empty())
         return {};
 
-    // If /ColorSpace was omitted (e.g., JPX), refine ncomp from decoded size.
-    if (!is_mask && !lookup2(doc, dict, "/ColorSpace", "/CS")) {
-        const size_t px = size_t(w) * size_t(h);
-        if (bpc == 8 && data.size() == px) {
-            cs.kind = cs_kind_t::gray;
-            cs.ncomp = 1;
-        } else if (bpc == 8 && data.size() == px * 4) {
-            cs.kind = cs_kind_t::cmyk;
-            cs.ncomp = 4;
+    // Infer omitted /BitsPerComponent and/or /ColorSpace (common on JPXDecode)
+    // from the exact decoded buffer geometry.
+    auto matches_size = [&](int nc, int bits) {
+        const size_t rb = (size_t(w) * size_t(nc) * size_t(bits) + 7u) / 8u;
+        return rb * size_t(h) == data.size();
+    };
+
+    if (!is_mask && (!bo || !cso)) {
+        if (!matches_size(cs.ncomp, bpc)) {
+            bool found = false;
+            const int cand_bpc[] = { 8, 12, 16, 1, 2, 4 };
+            const int cand_nc[]  = { cs.ncomp, 1, 3, 4 };
+            for (int nc : cand_nc) {
+                if (cso && nc != cs.ncomp)
+                    continue;
+                for (int bits : cand_bpc) {
+                    if (bo && bits != bpc)
+                        continue;
+                    if (matches_size(nc, bits)) {
+                        cs.ncomp = nc;
+                        cs.kind = (nc == 1) ? cs_kind_t::gray
+                                : (nc == 4) ? cs_kind_t::cmyk
+                                            : cs_kind_t::rgb;
+                        bpc = bits;
+                        found = true;
+                        break;
+                    }
+                }
+                if (found)
+                    break;
+            }
         }
     }
 

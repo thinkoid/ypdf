@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace ypdf::render {
@@ -147,16 +148,100 @@ apply_color_components(const std::vector< ast::obj_t > &args,
     }
 }
 
+// Collect object numbers of Optional Content Groups turned OFF by default in
+// /Root -> /OCProperties -> /D -> /OFF (ISO 32000-1 §8.11.2.2).
+std::unordered_set< int >
+collect_off_ocgs(model::doc_t &doc)
+{
+    std::unordered_set< int > off;
+    const auto *catalog = model::resolve_if< ast::dict_t >(doc, doc.trailer, "/Root");
+    if (!catalog)
+        return off;
+    const auto *ocp = model::resolve_if< ast::dict_t >(doc, *catalog, "/OCProperties");
+    if (!ocp)
+        return off;
+    const auto *def = model::resolve_if< ast::dict_t >(doc, *ocp, "/D");
+    if (!def)
+        return off;
+    const auto *arr = model::resolve_if< ast::array_t >(doc, *def, "/OFF");
+    if (!arr)
+        return off;
+
+    for (const auto &elem : *arr)
+        if (const auto *r = ast::get_if< ast::ref_t >(elem))
+            off.insert(r->num);
+
+    return off;
+}
+
+bool
+is_oc_hidden(model::doc_t &doc, const ast::obj_t &oc_obj,
+             const std::unordered_set< int > &off_ocgs)
+{
+    if (off_ocgs.empty())
+        return false;
+
+    if (const auto *r = ast::get_if< ast::ref_t >(oc_obj))
+        if (off_ocgs.count(r->num))
+            return true;
+
+    const auto *d = model::resolve_if< ast::dict_t >(doc, oc_obj);
+    if (!d)
+        return false;
+
+    const auto *type = model::resolve_if< ast::name_t >(doc, *d, "/Type");
+    if (!type || *type != "/OCMD")
+        return false;
+
+    const ast::obj_t *ocgs = ast::lookup(*d, "/OCGs");
+    if (!ocgs)
+        return false;
+
+    const auto *pol = model::resolve_if< ast::name_t >(doc, *d, "/P");
+    const std::string policy = pol ? *pol : "/AnyOn";
+
+    std::vector< int > refs;
+    if (const auto *r = ast::get_if< ast::ref_t >(*ocgs)) {
+        if (const auto *arr = model::resolve_if< ast::array_t >(doc, *ocgs)) {
+            for (const auto &e : *arr)
+                if (const auto *er = ast::get_if< ast::ref_t >(e))
+                    refs.push_back(er->num);
+        } else {
+            refs.push_back(r->num);
+        }
+    } else if (const auto *arr = ast::get_if< ast::array_t >(*ocgs)) {
+        for (const auto &e : *arr)
+            if (const auto *er = ast::get_if< ast::ref_t >(e))
+                refs.push_back(er->num);
+    }
+
+    if (refs.empty())
+        return false;
+
+    size_t on_count = 0;
+    for (int num : refs)
+        if (!off_ocgs.count(num))
+            ++on_count;
+
+    if (policy == "/AllOn")  return on_count != refs.size();
+    if (policy == "/AnyOff") return on_count == refs.size();
+    if (policy == "/AllOff") return on_count > 0;
+    return on_count == 0; // /AnyOn (default)
+}
+
 struct gfx_t
 {
-    model::doc_t            &doc;
-    font_cache_t            &fonts;
-    cairo_t                 *cr;       // null when extracting text only
-    page_text_t             *text_out; // non-null when extracting text
-    const options_t         &opts;
-    std::vector< gstate_t >  stack;
-    clip_mode_t              pending_clip = clip_mode_t::none;
-    int                      form_depth   = 0;
+    model::doc_t                   &doc;
+    font_cache_t                   &fonts;
+    cairo_t                        *cr;       // null when extracting text only
+    page_text_t                    *text_out; // non-null when extracting text
+    const options_t                &opts;
+    const std::unordered_set< int > &off_ocgs;
+    std::vector< gstate_t >         stack;
+    std::vector< bool >             oc_stack; // true when BDC entered a hidden OC layer
+    int                             oc_hidden_depth = 0;
+    clip_mode_t                     pending_clip = clip_mode_t::none;
+    int                             form_depth   = 0;
 
     // Text object matrices (reset by BT).
     mat_t tm  = kIdentity;
@@ -167,8 +252,8 @@ struct gfx_t
     double prev_x2 = 0.0, prev_y = 0.0, prev_em = 0.0;
 
     gfx_t(model::doc_t &d, font_cache_t &fc, cairo_t *c, page_text_t *to,
-          const options_t &o)
-        : doc(d), fonts(fc), cr(c), text_out(to), opts(o)
+          const options_t &o, const std::unordered_set< int > &off)
+        : doc(d), fonts(fc), cr(c), text_out(to), opts(o), off_ocgs(off)
     {
         stack.push_back(gstate_t{});
     }
@@ -302,7 +387,7 @@ struct gfx_t
             if (cr && f->cairo_face && g.gid != 0 && gs().render_mode != 3)
                 batch.push_back(cairo_glyph_t{ g.gid, local_x, 0.0 });
 
-            if (text_out && !g.utf8.empty()) {
+            if (text_out && oc_hidden_depth == 0 && !g.utf8.empty()) {
                 const model::rect_t r = transform_rect(
                     u_mat, local_x, -0.2 * fs, local_x + std::max(gw, 0.1 * std::abs(fs)),
                     0.85 * fs);
@@ -337,7 +422,7 @@ struct gfx_t
             local_x += adv;
         }
 
-        if (cr && !batch.empty()) {
+        if (cr && !batch.empty() && oc_hidden_depth == 0) {
             cairo_save(cr);
             const cairo_matrix_t cm = to_cairo(t_glyph);
             cairo_transform(cr, &cm);
@@ -375,7 +460,7 @@ struct gfx_t
     void paint_image(const ast::dict_t &dict, const ast::stream_t &raw,
                      const ast::dict_t *resources)
     {
-        if (!cr)
+        if (!cr || oc_hidden_depth > 0)
             return;
 
         const rgba_color_t fill{ gs().fill.r, gs().fill.g, gs().fill.b, gs().fill.a };
@@ -386,6 +471,16 @@ struct gfx_t
         cairo_surface_t *is = cairo_image_surface_create_for_data(
             reinterpret_cast< unsigned char * >(img.pixels.data()),
             CAIRO_FORMAT_ARGB32, img.width, img.height, img.stride);
+
+        // Measure device-space footprint of the [0..1, 0..1] unit square so
+        // downscaled images use a smoothing filter (avoiding moire on 1-bit
+        // halftones/grids) while uninterpolated upscaling stays nearest.
+        double ux = 1.0, uy = 0.0, vx = 0.0, vy = 1.0;
+        cairo_user_to_device_distance(cr, &ux, &uy);
+        cairo_user_to_device_distance(cr, &vx, &vy);
+        const bool downscale =
+            double(img.width) > std::hypot(ux, uy) * 1.05 ||
+            double(img.height) > std::hypot(vx, vy) * 1.05;
 
         cairo_save(cr);
         // Clip to the PDF image unit square [0..1, 0..1] so CAIRO_EXTEND_PAD
@@ -404,8 +499,8 @@ struct gfx_t
             interp = *b;
         else if (const bool *b = model::resolve_if< bool >(doc, dict, "/I"))
             interp = *b;
-        cairo_pattern_set_filter(pat, interp ? CAIRO_FILTER_GOOD
-                                             : CAIRO_FILTER_NEAREST);
+        cairo_pattern_set_filter(pat, (downscale || interp) ? CAIRO_FILTER_GOOD
+                                                            : CAIRO_FILTER_NEAREST);
 
         if (gs().fill.a < 1.0 &&
             !ast::has(dict, "/ImageMask") && !ast::has(dict, "/IM"))
@@ -419,7 +514,7 @@ struct gfx_t
 
     void exec_xobject(const ast::dict_t *resources, const ast::name_t &name)
     {
-        if (!resources || form_depth >= 16)
+        if (!resources || form_depth >= 16 || oc_hidden_depth > 0)
             return;
 
         const auto *xobjs =
@@ -433,6 +528,10 @@ struct gfx_t
 
         const auto sv = model::resolve_stream(doc, *entry);
         if (!sv)
+            return;
+
+        if (const ast::obj_t *oc = ast::lookup(*sv->dict, "/OC");
+            oc && is_oc_hidden(doc, *oc, off_ocgs))
             return;
 
         const auto *subtype =
@@ -673,33 +772,33 @@ struct gfx_t
 
             // --- Path painting ---
             } else if (name == "S") {
-                if (cr) { set_stroke(); cairo_stroke_preserve(cr); }
+                if (cr && oc_hidden_depth == 0) { set_stroke(); cairo_stroke_preserve(cr); }
                 finish_path();
             } else if (name == "s") {
-                if (cr) { cairo_close_path(cr); set_stroke(); cairo_stroke_preserve(cr); }
+                if (cr && oc_hidden_depth == 0) { cairo_close_path(cr); set_stroke(); cairo_stroke_preserve(cr); }
                 finish_path();
             } else if (name == "f" || name == "F") {
-                if (cr) { cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING); set_fill(); cairo_fill_preserve(cr); }
+                if (cr && oc_hidden_depth == 0) { cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING); set_fill(); cairo_fill_preserve(cr); }
                 finish_path();
             } else if (name == "f*") {
-                if (cr) { cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD); set_fill(); cairo_fill_preserve(cr); }
+                if (cr && oc_hidden_depth == 0) { cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD); set_fill(); cairo_fill_preserve(cr); }
                 finish_path();
             } else if (name == "B") {
-                if (cr) {
+                if (cr && oc_hidden_depth == 0) {
                     cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
                     set_fill(); cairo_fill_preserve(cr);
                     set_stroke(); cairo_stroke_preserve(cr);
                 }
                 finish_path();
             } else if (name == "B*") {
-                if (cr) {
+                if (cr && oc_hidden_depth == 0) {
                     cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
                     set_fill(); cairo_fill_preserve(cr);
                     set_stroke(); cairo_stroke_preserve(cr);
                 }
                 finish_path();
             } else if (name == "b") {
-                if (cr) {
+                if (cr && oc_hidden_depth == 0) {
                     cairo_close_path(cr);
                     cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
                     set_fill(); cairo_fill_preserve(cr);
@@ -707,7 +806,7 @@ struct gfx_t
                 }
                 finish_path();
             } else if (name == "b*") {
-                if (cr) {
+                if (cr && oc_hidden_depth == 0) {
                     cairo_close_path(cr);
                     cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
                     set_fill(); cairo_fill_preserve(cr);
@@ -727,9 +826,37 @@ struct gfx_t
                 if (idict && idata)
                     paint_image(*idict, *idata, resources);
 
-            // --- Marked content / harmless metadata ops ---
-            } else if (name == "BMC" || name == "BDC" || name == "EMC" ||
-                       name == "MP" || name == "DP" || name == "BX" ||
+            // --- Marked content (honouring /OC Optional Content layers) ---
+            } else if (name == "BMC") {
+                oc_stack.push_back(false);
+            } else if (name == "BDC") {
+                bool hid = false;
+                if (a.size() >= 2) {
+                    if (const auto *tag = ast::get_if< ast::name_t >(a[0]);
+                        tag && *tag == "/OC") {
+                        if (const auto *prop_name = ast::get_if< ast::name_t >(a[1])) {
+                            if (resources) {
+                                if (const auto *props = model::resolve_if< ast::dict_t >(
+                                        doc, *resources, "/Properties")) {
+                                    if (const ast::obj_t *oc = ast::lookup(*props, *prop_name))
+                                        hid = is_oc_hidden(doc, *oc, off_ocgs);
+                                }
+                            }
+                        } else {
+                            hid = is_oc_hidden(doc, a[1], off_ocgs);
+                        }
+                    }
+                }
+                oc_stack.push_back(hid);
+                if (hid)
+                    ++oc_hidden_depth;
+            } else if (name == "EMC") {
+                if (!oc_stack.empty()) {
+                    if (oc_stack.back() && oc_hidden_depth > 0)
+                        --oc_hidden_depth;
+                    oc_stack.pop_back();
+                }
+            } else if (name == "MP" || name == "DP" || name == "BX" ||
                        name == "EX" || name == "ri" || name == "i") {
                 // no-op
             } else if (opts.verbose && cr) {
@@ -841,12 +968,13 @@ render_page(model::doc_t &doc, const model::page_t &page, const options_t &opts,
 
     font_cache_t local_fonts;
     font_cache_t &fc = fonts_ptr ? *fonts_ptr : local_fonts;
+    const auto off_ocgs = collect_off_ocgs(doc);
 
     if (const auto bytes = model::contents(doc, page)) {
         std::vector< content::op_t > ops;
         if (content::parse(bytes->data(), bytes->data() + bytes->size(), ops)) {
             cairo_save(cr);
-            gfx_t gfx(doc, fc, cr, nullptr, opts);
+            gfx_t gfx(doc, fc, cr, nullptr, opts, off_ocgs);
             gfx.run(ops, page.resources);
             cairo_restore(cr);
         }
@@ -882,10 +1010,12 @@ extract_page_text(model::doc_t &doc, const model::page_t &page,
     page_text_t out;
     options_t opts;
 
+    const auto off_ocgs = collect_off_ocgs(doc);
+
     if (const auto bytes = model::contents(doc, page)) {
         std::vector< content::op_t > ops;
         if (content::parse(bytes->data(), bytes->data() + bytes->size(), ops)) {
-            gfx_t gfx(doc, fonts, nullptr, &out, opts);
+            gfx_t gfx(doc, fonts, nullptr, &out, opts, off_ocgs);
             gfx.run(ops, page.resources);
         }
     }

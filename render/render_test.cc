@@ -272,4 +272,122 @@ BOOST_AUTO_TEST_CASE(image_indexed_smask_mask_and_inline)
     BOOST_TEST(s.pixels[50 * 100 + 87] == 0xff000000u);
 }
 
+// 12-bpc packed grayscale samples (both explicit and inferred when /BPC and /CS
+// are omitted, as allowed for JPXDecode), plus filtered downscaling.
+BOOST_AUTO_TEST_CASE(image_12bpc_and_downscale_filter)
+{
+    // Left half: 2x1 12-bpc gray (0xFFF white, 0x000 black) with explicit BPC/CS.
+    // Right half: 2x1 12-bpc gray (0x000 black, 0xFFF white) with omitted BPC/CS.
+    // Bottom strip (y=0..10 in PDF -> y=90..100 in Cairo): 4x4 checkerboard
+    //   downscaled into 2x2 device pixels -> averaged to mid-gray (~0x80).
+    const std::string ops =
+        "q 50 0 0 80 0 20 cm /Im12a Do Q "
+        "q 50 0 0 80 50 20 cm /Im12b Do Q "
+        "q 2 0 0 2 10 4 cm /ImChk Do Q";
+
+    const std::string g12a("\xff\xf0\x00", 3); // 0xFFF, 0x000
+    const std::string g12b("\x00\x0f\xff", 3); // 0x000, 0xFFF
+    const std::string chk("\xaa\x55\xaa\x55", 4); // 4x4 1-bit checkerboard (1 byte/row)
+
+    pdf_builder b;
+    b.add(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    b.add(2, "<< /Type /Pages /Kids [ 3 0 R ] /Count 1 /MediaBox [ 0 0 100 100 ] >>");
+    b.add(3, "<< /Type /Page /Parent 2 0 R /Resources << /XObject << "
+             "/Im12a 5 0 R /Im12b 6 0 R /ImChk 7 0 R >> >> /Contents 4 0 R >>");
+    b.add(4, "<< /Length " + std::to_string(ops.size()) + " >>\nstream\n" + ops + "\nendstream");
+    b.add(5, "<< /Type /XObject /Subtype /Image /Width 2 /Height 1 "
+             "/ColorSpace /DeviceGray /BitsPerComponent 12 /Length 3 >>\nstream\n" +
+             g12a + "\nendstream");
+    b.add(6, "<< /Type /XObject /Subtype /Image /Width 2 /Height 1 "
+             "/Decode [ 0 1 ] /Length 3 >>\nstream\n" +
+             g12b + "\nendstream");
+    b.add(7, "<< /Type /XObject /Subtype /Image /Width 4 /Height 4 "
+             "/ColorSpace /DeviceGray /BitsPerComponent 1 /Length 4 >>\nstream\n" +
+             chk + "\nendstream");
+    const std::string pdf = b.finish(8, 1);
+
+    auto doc = model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_REQUIRE(bool(doc));
+
+    render::options_t opts;
+    opts.dpi = 72.0;
+    const auto s = render::render_page(*doc, model::pages(*doc)[0], opts);
+    BOOST_REQUIRE(s.width == 100 && s.height == 100);
+
+    // Explicit 12-bpc: left=white, right=black.
+    BOOST_TEST(s.pixels[40 * 100 + 12] == 0xffffffffu);
+    BOOST_TEST(s.pixels[40 * 100 + 37] == 0xff000000u);
+    // Omitted BPC/CS 12-bpc: left=black, right=white.
+    BOOST_TEST(s.pixels[40 * 100 + 62] == 0xff000000u);
+    BOOST_TEST(s.pixels[40 * 100 + 87] == 0xffffffffu);
+    // Downscaled 4x4 checkerboard into 2x2 device area at Cairo (10..12, 94..96):
+    // smoothing produces mid-gray rather than pure 0 or 255.
+    const uint32_t mid = s.pixels[95 * 100 + 10] & 0xffu;
+    BOOST_TEST(mid > 32u);
+    BOOST_TEST(mid < 224u);
+}
+
+// Optional Content Groups (/OCProperties /D /OFF): default-OFF layers suppress
+// both /OC Form XObjects (via /OCMD) and /OC ... BDC ... EMC marked content,
+// while leaving default-ON layers visible.
+BOOST_AUTO_TEST_CASE(optional_content_default_off_hidden)
+{
+    const std::string page_ops =
+        "/FmOff Do "
+        "/FmOn Do "
+        "/OC /LOff BDC "
+        "0 0 1 rg 66 0 34 100 re f "
+        "BT /F1 12 Tf 10 50 Td (Hidden) Tj ET "
+        "EMC "
+        "BT /F1 12 Tf 10 20 Td (Visible) Tj ET";
+    const std::string fm_off = "1 0 0 rg 0 0 33 100 re f";
+    const std::string fm_on  = "0 1 0 rg 33 0 33 100 re f";
+
+    pdf_builder b;
+    b.add(1, "<< /Type /Catalog /Pages 2 0 R "
+             "/OCProperties << /OCGs [ 7 0 R 8 0 R ] /D << /OFF [ 7 0 R ] >> >> >>");
+    b.add(2, "<< /Type /Pages /Kids [ 3 0 R ] /Count 1 /MediaBox [ 0 0 100 100 ] >>");
+    b.add(3, "<< /Type /Page /Parent 2 0 R /Resources << "
+             "/XObject << /FmOff 5 0 R /FmOn 6 0 R >> "
+             "/Properties << /LOff 7 0 R >> "
+             "/Font << /F1 10 0 R >> >> /Contents 4 0 R >>");
+    b.add(4, "<< /Length " + std::to_string(page_ops.size()) + " >>\nstream\n" +
+             page_ops + "\nendstream");
+    b.add(5, "<< /Type /XObject /Subtype /Form /BBox [ 0 0 100 100 ] /OC 9 0 R "
+             "/Length " + std::to_string(fm_off.size()) + " >>\nstream\n" +
+             fm_off + "\nendstream");
+    b.add(6, "<< /Type /XObject /Subtype /Form /BBox [ 0 0 100 100 ] /OC 8 0 R "
+             "/Length " + std::to_string(fm_on.size()) + " >>\nstream\n" +
+             fm_on + "\nendstream");
+    b.add(7, "<< /Type /OCG /Name (OffLayer) >>");
+    b.add(8, "<< /Type /OCG /Name (OnLayer) >>");
+    b.add(9, "<< /Type /OCMD /OCGs [ 7 0 R ] /P /AnyOn >>");
+    b.add(10, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+    const std::string pdf = b.finish(11, 1);
+
+    auto doc = model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_REQUIRE(bool(doc));
+
+    const auto ps = model::pages(*doc);
+    BOOST_REQUIRE(ps.size() == 1u);
+
+    render::options_t opts;
+    opts.dpi = 72.0;
+    const auto s = render::render_page(*doc, ps[0], opts);
+    BOOST_REQUIRE(s.width == 100 && s.height == 100);
+
+    // Left third (/FmOff via OCMD -> OFF): hidden, stays white.
+    BOOST_TEST(s.pixels[50 * 100 + 15] == 0xffffffffu);
+    // Middle third (/FmOn -> ON): visible green.
+    BOOST_TEST(s.pixels[50 * 100 + 50] == 0xff00ff00u);
+    // Right third (/OC /LOff BDC -> OFF): hidden, stays white.
+    BOOST_TEST(s.pixels[50 * 100 + 85] == 0xffffffffu);
+
+    // Headless text extraction also skips default-OFF marked content.
+    render::font_cache_t fc;
+    const auto txt = render::extract_page_text(*doc, ps[0], fc);
+    BOOST_TEST(txt.text.find("Visible") != std::string::npos);
+    BOOST_TEST(txt.text.find("Hidden") == std::string::npos);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

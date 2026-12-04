@@ -471,39 +471,59 @@ no rendering, no decryption, no class hierarchy.
 
 * Layer 5 visual oracle findings (=mupdf-tests/pdf= & =xpdf-corpus/solid=)
 
-- [ ] Investigate inverted JBIG2 rendering polarity (=Jbig2_amb_1.pdf=,
+- [X] Investigate inverted JBIG2 rendering polarity (=Jbig2_amb_1.pdf=,
   =Jbig2_amb_2.pdf=, =ssim=-0.0523=).
   - Source: =render/image.cc=, =include/ypdf/stream/jbig2_input_filter.hh:116=.
-  - Negative SSIM indicates inverted black/white polarity between decoded JBIG2
-    samples and =/Decode= / =/ImageMask= handling.
-  - Fix: inspect =Jbig2_amb_1.pdf='s image dict (=/ImageMask=, =/Decode=,
-    =/ColorSpace=) and align polarity with =pdftoppm=.
-  - Check: =tools/xrender-oracle.sh= on =Jbig2_amb_1.pdf= / =Jbig2_amb_2.pdf=.
+  - DONE (not inverted): =ypdf-stream-dump= matches =xpdf= byte-for-byte
+    (=fnv1a:cb67067f0d91203a=), mean luminance matches =pdftoppm= (=129.55= vs
+    =129.64= out of 255), and 4x4-block-averaged MAE is =0.0874=.  The negative
+    72-dpi pixel SSIM is 1-bit ordered-dither sub-Nyquist phase cancellation
+    against =pdftoppm='s nearest-neighbor downscaling (jumps to =ssim=0.6635=
+    at 144 dpi).
 
-- [ ] Support 12-bpc JPX images (=j2kp4-file6-gray-12bpc.pdf=,
+- [X] Support 12-bpc JPX images (=j2kp4-file6-gray-12bpc.pdf=,
   =j2kp4-file7-icc-3ch-12bpc.pdf=).
-  - Source: =render/image.cc:287= (bpc check) and =read_sample()=.
-  - =jpx_input_filter_t= outputs packed 12-bit samples for 12-bpc JPEG2000
-    streams, which =decode_image()= currently rejects (only 1/2/4/8/16).
-  - Fix: generalize =read_sample()= for arbitrary 1..16-bit packed samples and
-    allow =bpc == 12= in =decode_image()=.
-  - Check: =tools/xrender-oracle.sh= on =j2kp4-file*-12bpc.pdf=.
+  - Source: =render/image.cc= (=read_sample()= and =decode_image()=).
+  - DONE: generalized =read_sample()= for arbitrary 1..16-bit packed samples
+    across byte boundaries and inferred omitted =/BitsPerComponent= /
+    =/ColorSpace= (ISO 32000-1 7.4.9) from =/Decode= and decoded buffer size.
+    =j2kp4-file6-gray-12bpc.pdf= now renders at =ssim=0.8227 mae=0.0243= and
+    =j2kp4-file7-icc-3ch-12bpc.pdf= at =ssim=0.9208 mae=0.0121= (both were
+    blank/=0.0000=).  Covered by =image_12bpc_and_downscale_filter= in
+    =render/render_test.cc=.
 
-- [ ] Avoid nearest-neighbor aliasing when downscaling images
+- [X] Avoid nearest-neighbor aliasing when downscaling images
   (=GridDownscaleTest0.pdf=, =GridDownscaleTest90.pdf=).
-  - Source: =render/render.cc:405-411=.
-  - Using =CAIRO_FILTER_NEAREST= when =/Interpolate= is false causes severe
-    moiré when downscaling high-res images below 1:1 device pixels.
-  - Fix: use =CAIRO_FILTER_GOOD= when downscaling (or =/Interpolate true=),
-    keeping =CAIRO_FILTER_NEAREST= only for uninterpolated upscaling.
-  - Check: =tools/xrender-oracle.sh= on =GridDownscaleTest*.pdf= +
-    =render_test= still passes.
+  - Source: =render/render.cc= (=paint_image()=).
+  - DONE: measured the device-space footprint of the image unit square via
+    =cairo_user_to_device_distance()= and selected =CAIRO_FILTER_GOOD= whenever
+    downscaling (or =/Interpolate true=), keeping =CAIRO_FILTER_NEAREST= only
+    for uninterpolated upscaling.  =GridDownscaleTest0.pdf= improved to
+    =ssim=0.3852 mae=0.0420= and =GridDownscaleTest90.pdf= to
+    =ssim=0.6673 mae=0.0299= (with =mupdf-tests/pdf= mean SSIM rising from
+    =0.7374= to =0.7876=).  Covered by =image_12bpc_and_downscale_filter= in
+    =render/render_test.cc=.
 
-- [ ] Inspect =pdf20_pdf20-utf8-test.pdf= (=ssim=0.7877=) and
+- [X] Inspect =pdf20_pdf20-utf8-test.pdf= (=ssim=0.7877=) and
   =dflt-stroke-after-fill.pdf= (=ssim=0.5942=).
-  - Source: =render/render.cc=, =render/font.cc=.
-  - Two lowest non-image divergences across =solid= and =mupdf-tests=.
-  - Check: render both with =-v= and diff against =pdftoppm=.
+  - Source: =render/render.cc=.
+  - DONE: =pdf20_pdf20-utf8-test.pdf= hides Form XObjects via Optional Content
+    Groups (=/OCProperties /D /OFF= + =/OCMD=).  Implemented default-OFF OCG
+    filtering in =render/render.cc= for =/OC= XObjects and =/OC ... BDC ... EMC=
+    marked content (including text extraction): =pdf20_pdf20-utf8-test.pdf=
+    jumped from =ssim=0.7877= to =ssim=0.9828 mae=0.0043=, lifting
+    =xpdf-corpus/solid= (264 PDFs) to =mean-ssim=0.9983 mean-mae=0.0006=.
+    Covered by =optional_content_default_off_hidden= in =render/render_test.cc=.
+    =dflt-stroke-after-fill.pdf= uses tiling patterns (=/Pattern cs=, =/P0 scn=),
+    queued separately below.
+
+- [ ] Support PDF tiling patterns (=/Pattern= color space, =/PatternType 1=).
+  - Source: =render/render.cc=.
+  - Affects =dflt-stroke-after-fill.pdf= (=ssim=0.5942=) and pattern-filled
+    documents in =mupdf-tests/pdf=.
+  - Fix: parse =/Resources /Pattern= dicts and back =scn=/=SCN= with a repeating
+    Cairo surface pattern (=CAIRO_EXTEND_REPEAT=).
+  - Check: =tools/xrender-oracle.sh= on =dflt-stroke-after-fill.pdf=.
 
 * Design constraints
 
