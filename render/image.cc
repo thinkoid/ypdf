@@ -19,12 +19,15 @@ namespace model = ypdf::model;
 
 namespace {
 
-enum class cs_kind_t { gray, rgb, cmyk, indexed };
+enum class cs_kind_t { gray, rgb, cmyk, lab, indexed };
 
 struct color_space_t
 {
     cs_kind_t             kind = cs_kind_t::gray;
     int                   ncomp = 1;
+    // CIE Lab parameters (/WhitePoint, /Range):
+    double                lab_wp[3]    = { 0.9642, 1.0, 0.8249 };
+    double                lab_range[4] = { -100.0, 100.0, -100.0, 100.0 };
     // Indexed color space state:
     cs_kind_t             base_kind = cs_kind_t::rgb;
     int                   base_ncomp = 3;
@@ -140,6 +143,25 @@ resolve_cs(model::doc_t &doc, const ast::obj_t &obj,
         out.ncomp = 4;
         return true;
     }
+    if (*tag == "/Lab" && arr->size() >= 2) {
+        out.kind = cs_kind_t::lab;
+        out.ncomp = 3;
+        if (const auto *ld = model::resolve_if< ast::dict_t >(doc, (*arr)[1])) {
+            if (const auto *wp = model::resolve_if< ast::array_t >(doc, *ld, "/WhitePoint");
+                wp && wp->size() >= 3) {
+                for (int i = 0; i < 3; ++i)
+                    if (const ast::obj_t *v = model::resolve(doc, (*wp)[size_t(i)]))
+                        out.lab_wp[i] = as_num(*v, out.lab_wp[i]);
+            }
+            if (const auto *rg = model::resolve_if< ast::array_t >(doc, *ld, "/Range");
+                rg && rg->size() >= 4) {
+                for (int i = 0; i < 4; ++i)
+                    if (const ast::obj_t *v = model::resolve(doc, (*rg)[size_t(i)]))
+                        out.lab_range[i] = as_num(*v, out.lab_range[i]);
+            }
+        }
+        return true;
+    }
     if (*tag == "/ICCBased" && arr->size() >= 2) {
         if (const auto sv = model::resolve_stream(doc, (*arr)[1])) {
             const int *nc = model::resolve_if< int >(doc, *sv->dict, "/N");
@@ -180,6 +202,8 @@ resolve_cs(model::doc_t &doc, const ast::obj_t &obj,
         out.ncomp      = 1;
         out.base_kind  = base.kind;
         out.base_ncomp = base.ncomp;
+        for (int i = 0; i < 3; ++i) out.lab_wp[i] = base.lab_wp[i];
+        for (int i = 0; i < 4; ++i) out.lab_range[i] = base.lab_range[i];
         out.hival      = hival;
         out.palette    = std::move(pal);
         return true;
@@ -214,7 +238,42 @@ read_sample(const uint8_t *row, size_t sample_idx, int bpc)
 }
 
 void
-components_to_rgb(cs_kind_t kind, const double *c, uint8_t &r, uint8_t &g, uint8_t &b)
+lab_to_rgb(double L, double a, double b, const double wp[3],
+           uint8_t &out_r, uint8_t &out_g, uint8_t &out_b)
+{
+    auto g = [](double x) {
+        return (x >= 6.0 / 29.0) ? (x * x * x)
+                                 : (108.0 / 841.0) * (x - 4.0 / 29.0);
+    };
+    const double M = (L + 16.0) / 116.0;
+    double X = wp[0] * g(M + a / 500.0);
+    double Y = wp[1] * g(M);
+    double Z = wp[2] * g(M - b / 200.0);
+
+    // Bradford chromatic adaptation D50 -> D65 when white point is D50-like.
+    if (wp[2] < 0.95) {
+        const double x65 =  0.9555766 * X - 0.0230393 * Y + 0.0631636 * Z;
+        const double y65 = -0.0282895 * X + 1.0099416 * Y + 0.0210077 * Z;
+        const double z65 =  0.0122982 * X - 0.0204830 * Y + 1.3299098 * Z;
+        X = x65; Y = y65; Z = z65;
+    }
+
+    auto gamma = [](double u) {
+        u = std::clamp(u, 0.0, 1.0);
+        return (u <= 0.0031308) ? 12.92 * u
+                                : 1.055 * std::pow(u, 1.0 / 2.4) - 0.055;
+    };
+    const double rl =  3.2406 * X - 1.5372 * Y - 0.4986 * Z;
+    const double gl = -0.9689 * X + 1.8758 * Y + 0.0415 * Z;
+    const double bl =  0.0557 * X - 0.2040 * Y + 1.0570 * Z;
+    out_r = to_u8(gamma(rl));
+    out_g = to_u8(gamma(gl));
+    out_b = to_u8(gamma(bl));
+}
+
+void
+components_to_rgb(cs_kind_t kind, const color_space_t &cs, const double *c,
+                  uint8_t &r, uint8_t &g, uint8_t &b)
 {
     switch (kind) {
     case cs_kind_t::gray: {
@@ -232,6 +291,9 @@ components_to_rgb(cs_kind_t kind, const double *c, uint8_t &r, uint8_t &g, uint8
         g = to_u8((1.0 - std::clamp(c[1], 0.0, 1.0)) * (1.0 - k));
         b = to_u8((1.0 - std::clamp(c[2], 0.0, 1.0)) * (1.0 - k));
     } break;
+    case cs_kind_t::lab:
+        lab_to_rgb(c[0], c[1], c[2], cs.lab_wp, r, g, b);
+        break;
     default:
         r = g = b = 0;
         break;
@@ -396,10 +458,15 @@ decode_image(model::doc_t &doc, const ast::dict_t &dict,
     if (data.size() < row_bytes * size_t(h))
         return {};
 
-    // /Decode array (default [0 1] per component, or [0 2^bpc-1] for Indexed).
+    // /Decode array (default [0 1] per component, [0 2^bpc-1] for Indexed,
+    // or [0 100 amin amax bmin bmax] for CIE Lab).
     std::vector< double > dec_min(size_t(cs.ncomp), 0.0);
     std::vector< double > dec_max(size_t(cs.ncomp),
         cs.kind == cs_kind_t::indexed ? double((1u << bpc) - 1u) : 1.0);
+    if (cs.kind == cs_kind_t::lab && cs.ncomp == 3) {
+        dec_min = { 0.0, cs.lab_range[0], cs.lab_range[2] };
+        dec_max = { 100.0, cs.lab_range[1], cs.lab_range[3] };
+    }
 
     if (const ast::obj_t *do_ = lookup2(doc, dict, "/Decode", "/D")) {
         if (const auto *da = ast::get_if< ast::array_t >(*do_)) {
@@ -454,10 +521,18 @@ decode_image(model::doc_t &doc, const ast::dict_t &dict,
                     0, cs.hival);
                 const size_t base_off = size_t(idx) * size_t(cs.base_ncomp);
                 if (base_off + size_t(cs.base_ncomp) <= cs.palette.size()) {
-                    for (int c = 0; c < cs.base_ncomp; ++c)
-                        comp[c] = double(static_cast< unsigned char >(
-                                      cs.palette[base_off + size_t(c)])) / 255.0;
-                    components_to_rgb(cs.base_kind, comp, r, g, b);
+                    for (int c = 0; c < cs.base_ncomp; ++c) {
+                        const double u = double(static_cast< unsigned char >(
+                                             cs.palette[base_off + size_t(c)])) / 255.0;
+                        if (cs.base_kind == cs_kind_t::lab && cs.base_ncomp == 3) {
+                            comp[c] = (c == 0) ? (u * 100.0)
+                                    : (c == 1) ? (cs.lab_range[0] + u * (cs.lab_range[1] - cs.lab_range[0]))
+                                               : (cs.lab_range[2] + u * (cs.lab_range[3] - cs.lab_range[2]));
+                        } else {
+                            comp[c] = u;
+                        }
+                    }
+                    components_to_rgb(cs.base_kind, cs, comp, r, g, b);
                 }
             } else {
                 for (int c = 0; c < cs.ncomp; ++c) {
@@ -465,7 +540,7 @@ decode_image(model::doc_t &doc, const ast::dict_t &dict,
                     const double t = double(s) / max_sample;
                     comp[c] = dec_min[size_t(c)] + t * (dec_max[size_t(c)] - dec_min[size_t(c)]);
                 }
-                components_to_rgb(cs.kind, comp, r, g, b);
+                components_to_rgb(cs.kind, cs, comp, r, g, b);
             }
 
             if (have_smask) {

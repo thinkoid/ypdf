@@ -87,12 +87,14 @@ struct rgba_t
 
 struct cs_state_t
 {
-    enum class kind_t { gray, rgb, cmyk, indexed, separation, devicen, pattern };
+    enum class kind_t { gray, rgb, cmyk, lab, indexed, separation, devicen, pattern };
 
     kind_t kind    = kind_t::gray;
     int    ncomp   = 1;
     bool   is_none = false; // /Separation /None -> invisible
     bool   is_all  = false; // /Separation /All  -> black ink (1 - t)
+    double lab_wp[3]    = { 0.9642, 1.0, 0.8249 };
+    double lab_range[4] = { -100.0, 100.0, -100.0, 100.0 };
     const ast::obj_t *tint_fn = nullptr;
     std::shared_ptr< cs_state_t > alt;
     int         hival = 0;
@@ -101,6 +103,13 @@ struct cs_state_t
 
 using cairo_pat_ptr  = std::shared_ptr< cairo_pattern_t >;
 using cairo_surf_ptr = std::shared_ptr< cairo_surface_t >;
+
+struct pattern_src_t
+{
+    cairo_pat_ptr  pat;
+    cairo_matrix_t dev_to_pat{ 1, 0, 0, 1, 0, 0 };
+    bool           use_dev_matrix = false;
+};
 
 cairo_pat_ptr
 make_pat_ptr(cairo_pattern_t *p)
@@ -125,8 +134,8 @@ struct gstate_t
     rgba_t         stroke{ 0, 0, 0, 1 };
     cs_state_t     fill_cs;
     cs_state_t     stroke_cs;
-    cairo_pat_ptr  fill_pat;
-    cairo_pat_ptr  stroke_pat;
+    pattern_src_t  fill_pat;
+    pattern_src_t  stroke_pat;
     cairo_surf_ptr smask;
 
     // Text state (preserved across q/Q per ISO 32000-1 §9.3.1).
@@ -217,6 +226,26 @@ resolve_cs_state(model::doc_t &doc, const ast::obj_t &obj,
         return make_device_cs(cs_state_t::kind_t::rgb);
     if (*fam == "/DeviceCMYK")
         return make_device_cs(cs_state_t::kind_t::cmyk);
+    if (*fam == "/Lab" && arr->size() >= 2) {
+        cs_state_t cs;
+        cs.kind  = cs_state_t::kind_t::lab;
+        cs.ncomp = 3;
+        if (const auto *ld = model::resolve_if< ast::dict_t >(doc, (*arr)[1])) {
+            if (const auto *wp = model::resolve_if< ast::array_t >(doc, *ld, "/WhitePoint");
+                wp && wp->size() >= 3) {
+                for (int i = 0; i < 3; ++i)
+                    if (const ast::obj_t *v = model::resolve(doc, (*wp)[size_t(i)]))
+                        cs.lab_wp[i] = num(*v, cs.lab_wp[i]);
+            }
+            if (const auto *rg = model::resolve_if< ast::array_t >(doc, *ld, "/Range");
+                rg && rg->size() >= 4) {
+                for (int i = 0; i < 4; ++i)
+                    if (const ast::obj_t *v = model::resolve(doc, (*rg)[size_t(i)]))
+                        cs.lab_range[i] = num(*v, cs.lab_range[i]);
+            }
+        }
+        return cs;
+    }
     if (*fam == "/Pattern") {
         cs_state_t cs = make_device_cs(cs_state_t::kind_t::pattern);
         if (arr->size() >= 2)
@@ -300,6 +329,34 @@ eval_cs_color(model::doc_t &doc, const cs_state_t &cs,
     case cs_state_t::kind_t::cmyk: {
         if (vals.size() < 4) return { 0, 0, 0, alpha };
         return cmyk_to_rgb(vals[0], vals[1], vals[2], vals[3], alpha);
+    }
+    case cs_state_t::kind_t::lab: {
+        if (vals.size() < 3) return { 0, 0, 0, alpha };
+        auto g = [](double x) {
+            return (x >= 6.0 / 29.0) ? (x * x * x)
+                                     : (108.0 / 841.0) * (x - 4.0 / 29.0);
+        };
+        const double L = std::clamp(vals[0], 0.0, 100.0);
+        const double a = std::clamp(vals[1], cs.lab_range[0], cs.lab_range[1]);
+        const double b = std::clamp(vals[2], cs.lab_range[2], cs.lab_range[3]);
+        const double M = (L + 16.0) / 116.0;
+        double X = cs.lab_wp[0] * g(M + a / 500.0);
+        double Y = cs.lab_wp[1] * g(M);
+        double Z = cs.lab_wp[2] * g(M - b / 200.0);
+        if (cs.lab_wp[2] < 0.95) {
+            const double x65 =  0.9555766 * X - 0.0230393 * Y + 0.0631636 * Z;
+            const double y65 = -0.0282895 * X + 1.0099416 * Y + 0.0210077 * Z;
+            const double z65 =  0.0122982 * X - 0.0204830 * Y + 1.3299098 * Z;
+            X = x65; Y = y65; Z = z65;
+        }
+        auto gamma = [](double u) {
+            u = std::clamp(u, 0.0, 1.0);
+            return (u <= 0.0031308) ? 12.92 * u
+                                    : 1.055 * std::pow(u, 1.0 / 2.4) - 0.055;
+        };
+        return { gamma( 3.2406 * X - 1.5372 * Y - 0.4986 * Z),
+                 gamma(-0.9689 * X + 1.8758 * Y + 0.0415 * Z),
+                 gamma( 0.0557 * X - 0.2040 * Y + 1.0570 * Z), alpha };
     }
     case cs_state_t::kind_t::indexed: {
         if (!cs.alt) return { 0, 0, 0, alpha };
@@ -535,11 +592,14 @@ struct gfx_t
     const std::unordered_set< int > &off_ocgs;
     int                             target_w = 0;
     int                             target_h = 0;
+    cairo_matrix_t                  page_ctm{ 1, 0, 0, 1, 0, 0 };
     std::vector< gstate_t >         stack;
     std::vector< bool >             oc_stack; // true when BDC entered a hidden OC layer
     int                             oc_hidden_depth = 0;
     clip_mode_t                     pending_clip = clip_mode_t::none;
     int                             form_depth   = 0;
+    bool                            uncolored_context = false;
+    std::vector< cairo_path_t * >   text_clip_paths;
 
     // Text object matrices (reset by BT).
     mat_t tm  = kIdentity;
@@ -555,7 +615,43 @@ struct gfx_t
         : doc(d), fonts(fc), cr(c), text_out(to), opts(o), off_ocgs(off),
           target_w(tw), target_h(th), form_depth(fdepth)
     {
+        if (cr)
+            cairo_get_matrix(cr, &page_ctm);
         stack.push_back(gstate_t{});
+    }
+
+    ~gfx_t()
+    {
+        clear_text_clip();
+    }
+
+    void clear_text_clip()
+    {
+        for (cairo_path_t *p : text_clip_paths)
+            if (p) cairo_path_destroy(p);
+        text_clip_paths.clear();
+    }
+
+    void apply_text_clip()
+    {
+        if (!cr || text_clip_paths.empty()) {
+            clear_text_clip();
+            return;
+        }
+        cairo_matrix_t saved;
+        cairo_get_matrix(cr, &saved);
+        cairo_identity_matrix(cr);
+        cairo_new_path(cr);
+        for (cairo_path_t *p : text_clip_paths) {
+            if (p) {
+                cairo_append_path(cr, p);
+                cairo_path_destroy(p);
+            }
+        }
+        text_clip_paths.clear();
+        cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
+        cairo_clip(cr);
+        cairo_set_matrix(cr, &saved);
     }
 
     gstate_t &gs() { return stack.back(); }
@@ -588,10 +684,21 @@ struct gfx_t
         }
     };
 
+    void apply_pattern_source(const pattern_src_t &ps)
+    {
+        if (ps.use_dev_matrix) {
+            cairo_matrix_t cur, m;
+            cairo_get_matrix(cr, &cur);
+            cairo_matrix_multiply(&m, &cur, &ps.dev_to_pat);
+            cairo_pattern_set_matrix(ps.pat.get(), &m);
+        }
+        cairo_set_source(cr, ps.pat.get());
+    }
+
     void set_fill()
     {
-        if (gs().fill_pat) {
-            cairo_set_source(cr, gs().fill_pat.get());
+        if (gs().fill_pat.pat) {
+            apply_pattern_source(gs().fill_pat);
         } else {
             const auto &c = gs().fill;
             cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a);
@@ -600,8 +707,8 @@ struct gfx_t
 
     void set_stroke()
     {
-        if (gs().stroke_pat) {
-            cairo_set_source(cr, gs().stroke_pat.get());
+        if (gs().stroke_pat.pat) {
+            apply_pattern_source(gs().stroke_pat);
         } else {
             const auto &c = gs().stroke;
             cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a);
@@ -819,38 +926,191 @@ struct gfx_t
         }
     }
 
+    pattern_src_t build_tiling_pattern(const ast::dict_t &pdict,
+                                       const ast::stream_t &pdata,
+                                       const ast::dict_t *fallback_res,
+                                       const rgba_t *tint_color)
+    {
+        pattern_src_t out;
+        if (!cr || form_depth >= 12)
+            return out;
+
+        const ast::obj_t *pt_obj = model::resolve(doc, pdict, "/PaintType");
+        const int paint_type = pt_obj ? int(num(*pt_obj, 1.0)) : 1;
+
+        const ast::obj_t *xs_obj = model::resolve(doc, pdict, "/XStep");
+        const ast::obj_t *ys_obj = model::resolve(doc, pdict, "/YStep");
+        if (!xs_obj || !ys_obj)
+            return out;
+        const double xstep = std::abs(num(*xs_obj, 0.0));
+        const double ystep = std::abs(num(*ys_obj, 0.0));
+        if (xstep <= 1e-4 || ystep <= 1e-4)
+            return out;
+
+        double bx1 = 0, by1 = 0, bx2 = xstep, by2 = ystep;
+        if (const auto *bbox = model::resolve_if< ast::array_t >(doc, pdict, "/BBox");
+            bbox && bbox->size() == 4) {
+            bx1 = std::min(num((*bbox)[0]), num((*bbox)[2]));
+            by1 = std::min(num((*bbox)[1]), num((*bbox)[3]));
+            bx2 = std::max(num((*bbox)[0]), num((*bbox)[2]));
+            by2 = std::max(num((*bbox)[1]), num((*bbox)[3]));
+        }
+
+        cairo_matrix_t pmat{ 1, 0, 0, 1, 0, 0 };
+        if (const auto *pm = model::resolve_if< ast::array_t >(doc, pdict, "/Matrix");
+            pm && pm->size() == 6) {
+            pmat = { num((*pm)[0]), num((*pm)[1]), num((*pm)[2]),
+                     num((*pm)[3]), num((*pm)[4]), num((*pm)[5]) };
+        }
+
+        // Map pattern space -> device space = page_ctm(pmat(p)).
+        cairo_matrix_t pat_to_dev;
+        cairo_matrix_multiply(&pat_to_dev, &pmat, &page_ctm);
+        cairo_matrix_t dev_to_pat = pat_to_dev;
+        if (cairo_matrix_invert(&dev_to_pat) != CAIRO_STATUS_SUCCESS)
+            return out;
+
+        const double sx_dev = std::max(0.25, std::hypot(pat_to_dev.xx, pat_to_dev.yx));
+        const double sy_dev = std::max(0.25, std::hypot(pat_to_dev.xy, pat_to_dev.yy));
+        const int tw = std::clamp(int(std::lround(xstep * sx_dev)), 1, 2048);
+        const int th = std::clamp(int(std::lround(ystep * sy_dev)), 1, 2048);
+
+        const auto resolver = [this](const ast::ref_t &r) {
+            return &model::fetch(doc, r);
+        };
+        std::string raw(pdata.begin(), pdata.end());
+        const auto decoded = ypdf::stream::decode(pdict, raw, resolver);
+        if (!decoded)
+            return out;
+        std::vector< content::op_t > ops;
+        if (!content::parse(decoded->data(), decoded->data() + decoded->size(), ops))
+            return out;
+
+        cairo_surface_t *tile = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, tw, th);
+        if (!tile || cairo_surface_status(tile) != CAIRO_STATUS_SUCCESS) {
+            if (tile) cairo_surface_destroy(tile);
+            return out;
+        }
+        cairo_t *tcr = cairo_create(tile);
+
+        const double scale_x = double(tw) / xstep;
+        const double scale_y = double(th) / ystep;
+        const auto *pres = model::resolve_if< ast::dict_t >(doc, pdict, "/Resources");
+
+        // Render cell into [0..tw, 0..th], wrapping if /BBox crosses cell boundaries.
+        const int kx0 = int(std::floor(bx1 / xstep));
+        const int kx1 = int(std::ceil(bx2 / xstep)) - 1;
+        const int ky0 = int(std::floor(by1 / ystep));
+        const int ky1 = int(std::ceil(by2 / ystep)) - 1;
+        const int span_x = std::min(kx1 - kx0, 2);
+        const int span_y = std::min(ky1 - ky0, 2);
+
+        for (int iy = 0; iy <= span_y; ++iy) {
+            for (int ix = 0; ix <= span_x; ++ix) {
+                const double ox = (kx0 + ix) * xstep;
+                const double oy = (ky0 + iy) * ystep;
+                cairo_save(tcr);
+                cairo_scale(tcr, scale_x, scale_y);
+                cairo_translate(tcr, -ox, -oy);
+                cairo_rectangle(tcr, bx1, by1, bx2 - bx1, by2 - by1);
+                cairo_clip(tcr);
+
+                gfx_t sub(doc, fonts, tcr, nullptr, opts, off_ocgs,
+                          tw, th, form_depth + 1);
+                if (paint_type == 2 && tint_color) {
+                    sub.uncolored_context = true;
+                    sub.gs().fill   = *tint_color;
+                    sub.gs().stroke = *tint_color;
+                }
+                sub.run(ops, pres ? pres : fallback_res);
+                cairo_restore(tcr);
+            }
+        }
+
+        cairo_destroy(tcr);
+        cairo_surface_flush(tile);
+
+        cairo_pattern_t *cpat = cairo_pattern_create_for_surface(tile);
+        cairo_surface_destroy(tile);
+        if (!cpat)
+            return out;
+
+        cairo_pattern_set_extend(cpat, CAIRO_EXTEND_REPEAT);
+        cairo_pattern_set_filter(cpat, CAIRO_FILTER_GOOD);
+
+        // Device -> pattern space -> tile pixel space.
+        cairo_matrix_t pat_to_tile;
+        cairo_matrix_init_scale(&pat_to_tile, scale_x, scale_y);
+        cairo_matrix_multiply(&out.dev_to_pat, &dev_to_pat, &pat_to_tile);
+        out.use_dev_matrix = true;
+        out.pat = make_pat_ptr(cpat);
+        return out;
+    }
+
     void apply_scn(const std::vector< ast::obj_t > &args,
-                   const cs_state_t &cs, rgba_t &dst, cairo_pat_ptr &dst_pat,
+                   const cs_state_t &cs, rgba_t &dst, pattern_src_t &dst_pat,
                    const ast::dict_t *resources)
     {
-        dst_pat.reset();
+        dst_pat = pattern_src_t{};
 
         if (!args.empty()) {
             if (const auto *pname = ast::get_if< ast::name_t >(args.back());
                 pname && cs.kind == cs_state_t::kind_t::pattern) {
-                if (resources) {
-                    if (const auto *pats = model::resolve_if< ast::dict_t >(
-                            doc, *resources, "/Pattern")) {
-                        if (const auto *pdict = model::resolve_if< ast::dict_t >(
-                                doc, *pats, *pname)) {
-                            const ast::obj_t *pt = model::resolve(doc, *pdict, "/PatternType");
-                            if (pt && int(num(*pt)) == 2) {
-                                if (const auto *sh = model::resolve_if< ast::dict_t >(
-                                        doc, *pdict, "/Shading")) {
-                                    dst_pat = build_shading_pattern(doc, *sh, resources);
-                                    if (dst_pat) {
-                                        if (const auto *pm = model::resolve_if< ast::array_t >(
-                                                doc, *pdict, "/Matrix");
-                                            pm && pm->size() == 6) {
-                                            cairo_matrix_t cm{
-                                                num((*pm)[0]), num((*pm)[1]), num((*pm)[2]),
-                                                num((*pm)[3]), num((*pm)[4]), num((*pm)[5])
-                                            };
-                                            if (cairo_matrix_invert(&cm) == CAIRO_STATUS_SUCCESS)
-                                                cairo_pattern_set_matrix(dst_pat.get(), &cm);
-                                        }
-                                    }
+                if (!resources)
+                    return;
+                const auto *pats = model::resolve_if< ast::dict_t >(
+                    doc, *resources, "/Pattern");
+                if (!pats)
+                    return;
+                const ast::obj_t *pentry = ast::lookup(*pats, *pname);
+                if (!pentry)
+                    return;
+
+                // Optional base-color operands for uncolored (/PaintType 2) tiling patterns.
+                rgba_t tint{ dst.r, dst.g, dst.b, dst.a };
+                bool have_tint = false;
+                if (cs.alt && args.size() > 1) {
+                    std::vector< double > tv;
+                    for (size_t i = 0; i + 1 < args.size(); ++i)
+                        if (ast::is< int >(args[i]) || ast::is< double >(args[i]))
+                            tv.push_back(num(args[i]));
+                    if (!tv.empty()) {
+                        tint = eval_cs_color(doc, *cs.alt, tv, dst.a);
+                        have_tint = true;
+                    }
+                }
+
+                if (const auto sv = model::resolve_stream(doc, *pentry)) {
+                    const ast::obj_t *pt = model::resolve(doc, *sv->dict, "/PatternType");
+                    if (pt && int(num(*pt)) == 1) {
+                        dst_pat = build_tiling_pattern(
+                            *sv->dict, *sv->data, resources,
+                            have_tint ? &tint : &dst);
+                        return;
+                    }
+                }
+
+                if (const auto *pdict = model::resolve_if< ast::dict_t >(doc, *pentry)) {
+                    const ast::obj_t *pt = model::resolve(doc, *pdict, "/PatternType");
+                    if (pt && int(num(*pt)) == 2) {
+                        if (const auto *sh = model::resolve_if< ast::dict_t >(
+                                doc, *pdict, "/Shading")) {
+                            cairo_pat_ptr sp = build_shading_pattern(doc, *sh, resources);
+                            if (sp) {
+                                cairo_matrix_t pmat{ 1, 0, 0, 1, 0, 0 };
+                                if (const auto *pm = model::resolve_if< ast::array_t >(
+                                        doc, *pdict, "/Matrix");
+                                    pm && pm->size() == 6) {
+                                    pmat = { num((*pm)[0]), num((*pm)[1]), num((*pm)[2]),
+                                             num((*pm)[3]), num((*pm)[4]), num((*pm)[5]) };
                                 }
+                                cairo_matrix_t pat_to_dev;
+                                cairo_matrix_multiply(&pat_to_dev, &pmat, &page_ctm);
+                                if (cairo_matrix_invert(&pat_to_dev) == CAIRO_STATUS_SUCCESS) {
+                                    dst_pat.dev_to_pat = pat_to_dev;
+                                    dst_pat.use_dev_matrix = true;
+                                }
+                                dst_pat.pat = std::move(sp);
                             }
                         }
                     }
@@ -937,7 +1197,7 @@ struct gfx_t
             gs().font = fonts.get(doc, *fd);
     }
 
-    void show_string(const ast::string_t &raw_lexeme)
+    void show_string(const ast::string_t &raw_lexeme, const ast::dict_t *resources)
     {
         const font_t *f = gs().font;
         if (!f || gs().font_size == 0.0)
@@ -967,8 +1227,50 @@ struct gfx_t
             const double extra_w = (!f->is_cid && g.code == 32u) ? gs().word_space : 0.0;
             const double adv = gw + (gs().char_space + extra_w) * hs;
 
-            if (cr && f->cairo_face && g.gid != 0 && gs().render_mode != 3)
+            if (f->is_type3) {
+                if (cr && oc_hidden_depth == 0 && gs().render_mode != 3 &&
+                    f->char_procs && g.code < 256 && form_depth < 16) {
+                    const std::string &gname = f->enc_names[g.code];
+                    if (!gname.empty()) {
+                        if (const ast::obj_t *cp = ast::lookup(*f->char_procs, "/" + gname)) {
+                            if (const auto sv = model::resolve_stream(doc, *cp)) {
+                                const auto resolver = [this](const ast::ref_t &r) {
+                                    return &model::fetch(doc, r);
+                                };
+                                std::string raw(sv->data->begin(), sv->data->end());
+                                if (const auto dec = ypdf::stream::decode(*sv->dict, raw, resolver)) {
+                                    std::vector< content::op_t > cops;
+                                    if (content::parse(dec->data(), dec->data() + dec->size(), cops)) {
+                                        smask_scope_t sm(cr, gs().smask.get());
+                                        cairo_save(cr);
+                                        const mat_t gpos = mul(translate(local_x, 0.0), t_glyph);
+                                        const cairo_matrix_t cm = to_cairo(gpos);
+                                        cairo_transform(cr, &cm);
+                                        cairo_scale(cr, fs * hs, fs);
+                                        const cairo_matrix_t fm{
+                                            f->font_matrix[0], f->font_matrix[1],
+                                            f->font_matrix[2], f->font_matrix[3],
+                                            f->font_matrix[4], f->font_matrix[5]
+                                        };
+                                        cairo_transform(cr, &fm);
+
+                                        gfx_t sub(doc, fonts, cr, nullptr, opts, off_ocgs,
+                                                  target_w, target_h, form_depth + 1);
+                                        sub.gs().fill       = gs().fill;
+                                        sub.gs().stroke     = gs().fill;
+                                        sub.gs().fill_pat   = gs().fill_pat;
+                                        sub.gs().stroke_pat = gs().fill_pat;
+                                        sub.run(cops, f->type3_resources ? f->type3_resources : resources);
+                                        cairo_restore(cr);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (cr && f->cairo_face && g.gid != 0 && gs().render_mode != 3) {
                 batch.push_back(cairo_glyph_t{ g.gid, local_x, 0.0 });
+            }
 
             if (text_out && oc_hidden_depth == 0 && !g.utf8.empty()) {
                 const model::rect_t r = transform_rect(
@@ -1006,6 +1308,11 @@ struct gfx_t
         }
 
         if (cr && !batch.empty() && oc_hidden_depth == 0) {
+            const int mode = gs().render_mode;
+            const bool do_fill   = (mode == 0 || mode == 2 || mode == 4 || mode == 6);
+            const bool do_stroke = (mode == 1 || mode == 2 || mode == 5 || mode == 6);
+            const bool do_clip   = (mode >= 4 && mode <= 7);
+
             smask_scope_t sm(cr, gs().smask.get());
             cairo_save(cr);
             const cairo_matrix_t cm = to_cairo(t_glyph);
@@ -1015,11 +1322,7 @@ struct gfx_t
             const cairo_matrix_t fm{ fs * hs, 0.0, 0.0, -fs, 0.0, 0.0 };
             cairo_set_font_matrix(cr, &fm);
 
-            const int mode = gs().render_mode;
-            const bool do_fill   = (mode == 0 || mode == 2 || mode == 4 || mode == 6);
-            const bool do_stroke = (mode == 1 || mode == 2 || mode == 5 || mode == 6);
-
-            if (do_fill && !do_stroke) {
+            if (do_fill && !do_stroke && !do_clip) {
                 set_fill();
                 cairo_show_glyphs(cr, batch.data(), int(batch.size()));
             } else {
@@ -1031,6 +1334,10 @@ struct gfx_t
                 if (do_stroke) {
                     set_stroke();
                     cairo_stroke_preserve(cr);
+                }
+                if (do_clip) {
+                    cairo_identity_matrix(cr);
+                    text_clip_paths.push_back(cairo_copy_path(cr));
                 }
                 cairo_new_path(cr);
             }
@@ -1338,8 +1645,9 @@ struct gfx_t
             // --- Text object & positioning ---
             } else if (name == "BT") {
                 tm = tlm = kIdentity;
+                clear_text_clip();
             } else if (name == "ET") {
-                // end text object
+                apply_text_clip();
             } else if (name == "Tf" && a.size() >= 2) {
                 if (const auto *n = ast::get_if< ast::name_t >(a[0]))
                     select_font(resources, *n, num(a[1]));
@@ -1371,24 +1679,24 @@ struct gfx_t
                 tm = tlm;
             } else if (name == "Tj" && a.size() >= 1) {
                 if (const auto *s = ast::get_if< ast::string_t >(a[0]))
-                    show_string(*s);
+                    show_string(*s, resources);
             } else if (name == "'" && a.size() >= 1) {
                 tlm = mul(translate(0.0, -gs().leading), tlm);
                 tm = tlm;
                 if (const auto *s = ast::get_if< ast::string_t >(a[0]))
-                    show_string(*s);
+                    show_string(*s, resources);
             } else if (name == "\"" && a.size() >= 3) {
                 gs().word_space = num(a[0]);
                 gs().char_space = num(a[1]);
                 tlm = mul(translate(0.0, -gs().leading), tlm);
                 tm = tlm;
                 if (const auto *s = ast::get_if< ast::string_t >(a[2]))
-                    show_string(*s);
+                    show_string(*s, resources);
             } else if (name == "TJ" && a.size() >= 1) {
                 if (const auto *arr = ast::get_if< ast::array_t >(a[0])) {
                     for (const auto &elem : *arr) {
                         if (const auto *s = ast::get_if< ast::string_t >(elem)) {
-                            show_string(*s);
+                            show_string(*s, resources);
                         } else if (ast::is< int >(elem) || ast::is< double >(elem)) {
                             const double dx =
                                 -(num(elem) / 1000.0) * gs().font_size * gs().h_scale;
@@ -1397,49 +1705,74 @@ struct gfx_t
                     }
                 }
 
+            // --- Type 3 glyph metrics ---
+            } else if (name == "d0") {
+                // Colored Type 3 glyph: allow color operators.
+            } else if (name == "d1") {
+                // Uncolored Type 3 glyph: ignore color ops, use enclosing text color.
+                uncolored_context = true;
+
             // --- Colors ---
             } else if (name == "g" && a.size() >= 1) {
-                const double v = std::clamp(num(a[0]), 0.0, 1.0);
-                gs().fill_cs = make_device_cs(cs_state_t::kind_t::gray);
-                gs().fill_pat.reset();
-                gs().fill = { v, v, v, gs().fill.a };
+                if (!uncolored_context) {
+                    const double v = std::clamp(num(a[0]), 0.0, 1.0);
+                    gs().fill_cs = make_device_cs(cs_state_t::kind_t::gray);
+                    gs().fill_pat = pattern_src_t{};
+                    gs().fill = { v, v, v, gs().fill.a };
+                }
             } else if (name == "G" && a.size() >= 1) {
-                const double v = std::clamp(num(a[0]), 0.0, 1.0);
-                gs().stroke_cs = make_device_cs(cs_state_t::kind_t::gray);
-                gs().stroke_pat.reset();
-                gs().stroke = { v, v, v, gs().stroke.a };
+                if (!uncolored_context) {
+                    const double v = std::clamp(num(a[0]), 0.0, 1.0);
+                    gs().stroke_cs = make_device_cs(cs_state_t::kind_t::gray);
+                    gs().stroke_pat = pattern_src_t{};
+                    gs().stroke = { v, v, v, gs().stroke.a };
+                }
             } else if (name == "rg" && a.size() >= 3) {
-                gs().fill_cs = make_device_cs(cs_state_t::kind_t::rgb);
-                gs().fill_pat.reset();
-                gs().fill = { std::clamp(num(a[0]), 0.0, 1.0),
-                              std::clamp(num(a[1]), 0.0, 1.0),
-                              std::clamp(num(a[2]), 0.0, 1.0), gs().fill.a };
+                if (!uncolored_context) {
+                    gs().fill_cs = make_device_cs(cs_state_t::kind_t::rgb);
+                    gs().fill_pat = pattern_src_t{};
+                    gs().fill = { std::clamp(num(a[0]), 0.0, 1.0),
+                                  std::clamp(num(a[1]), 0.0, 1.0),
+                                  std::clamp(num(a[2]), 0.0, 1.0), gs().fill.a };
+                }
             } else if (name == "RG" && a.size() >= 3) {
-                gs().stroke_cs = make_device_cs(cs_state_t::kind_t::rgb);
-                gs().stroke_pat.reset();
-                gs().stroke = { std::clamp(num(a[0]), 0.0, 1.0),
-                                std::clamp(num(a[1]), 0.0, 1.0),
-                                std::clamp(num(a[2]), 0.0, 1.0), gs().stroke.a };
+                if (!uncolored_context) {
+                    gs().stroke_cs = make_device_cs(cs_state_t::kind_t::rgb);
+                    gs().stroke_pat = pattern_src_t{};
+                    gs().stroke = { std::clamp(num(a[0]), 0.0, 1.0),
+                                    std::clamp(num(a[1]), 0.0, 1.0),
+                                    std::clamp(num(a[2]), 0.0, 1.0), gs().stroke.a };
+                }
             } else if (name == "k" && a.size() >= 4) {
-                gs().fill_cs = make_device_cs(cs_state_t::kind_t::cmyk);
-                gs().fill_pat.reset();
-                gs().fill = cmyk_to_rgb(num(a[0]), num(a[1]), num(a[2]), num(a[3]),
-                                        gs().fill.a);
+                if (!uncolored_context) {
+                    gs().fill_cs = make_device_cs(cs_state_t::kind_t::cmyk);
+                    gs().fill_pat = pattern_src_t{};
+                    gs().fill = cmyk_to_rgb(num(a[0]), num(a[1]), num(a[2]), num(a[3]),
+                                            gs().fill.a);
+                }
             } else if (name == "K" && a.size() >= 4) {
-                gs().stroke_cs = make_device_cs(cs_state_t::kind_t::cmyk);
-                gs().stroke_pat.reset();
-                gs().stroke = cmyk_to_rgb(num(a[0]), num(a[1]), num(a[2]), num(a[3]),
-                                          gs().stroke.a);
+                if (!uncolored_context) {
+                    gs().stroke_cs = make_device_cs(cs_state_t::kind_t::cmyk);
+                    gs().stroke_pat = pattern_src_t{};
+                    gs().stroke = cmyk_to_rgb(num(a[0]), num(a[1]), num(a[2]), num(a[3]),
+                                              gs().stroke.a);
+                }
             } else if (name == "cs" && a.size() >= 1) {
-                gs().fill_cs = resolve_cs_state(doc, a[0], resources);
-                gs().fill_pat.reset();
+                if (!uncolored_context) {
+                    gs().fill_cs = resolve_cs_state(doc, a[0], resources);
+                    gs().fill_pat = pattern_src_t{};
+                }
             } else if (name == "CS" && a.size() >= 1) {
-                gs().stroke_cs = resolve_cs_state(doc, a[0], resources);
-                gs().stroke_pat.reset();
+                if (!uncolored_context) {
+                    gs().stroke_cs = resolve_cs_state(doc, a[0], resources);
+                    gs().stroke_pat = pattern_src_t{};
+                }
             } else if (name == "sc" || name == "scn") {
-                apply_scn(a, gs().fill_cs, gs().fill, gs().fill_pat, resources);
+                if (!uncolored_context)
+                    apply_scn(a, gs().fill_cs, gs().fill, gs().fill_pat, resources);
             } else if (name == "SC" || name == "SCN") {
-                apply_scn(a, gs().stroke_cs, gs().stroke, gs().stroke_pat, resources);
+                if (!uncolored_context)
+                    apply_scn(a, gs().stroke_cs, gs().stroke, gs().stroke_pat, resources);
 
             // --- Path construction ---
             } else if (name == "m" && a.size() >= 2) {

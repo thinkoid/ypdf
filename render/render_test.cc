@@ -598,4 +598,152 @@ BOOST_AUTO_TEST_CASE(outline_and_internal_links)
     BOOST_TEST(links[0].rect.y2 == 40.0);
 }
 
+// Type 3 font: uncolored (d1) glyph uses enclosing text fill color, colored (d0)
+// glyph sets its own color, and /ToUnicode makes Type 3 text searchable.
+BOOST_AUTO_TEST_CASE(type3_font_render_and_extract)
+{
+    const std::string ops =
+        "0 0 1 rg BT /F3 50 Tf 10 25 Td (AB) Tj ET";
+    // 'A' (uncolored d1): fills full 1000x1000 em box -> uses enclosing blue.
+    const std::string cp_a = "1000 0 0 0 1000 1000 d1 1 0 0 rg 0 0 800 1000 re f";
+    // 'B' (colored d0): fills full 1000x1000 em box in green.
+    const std::string cp_b = "1000 0 d0 0 1 0 rg 0 0 800 1000 re f";
+
+    pdf_builder b;
+    b.add(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    b.add(2, "<< /Type /Pages /Kids [ 3 0 R ] /Count 1 /MediaBox [ 0 0 120 100 ] >>");
+    b.add(3, "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F3 5 0 R >> >> /Contents 4 0 R >>");
+    b.add(4, "<< /Length " + std::to_string(ops.size()) + " >>\nstream\n" + ops + "\nendstream");
+    b.add(5, "<< /Type /Font /Subtype /Type3 /FontBBox [ 0 0 1000 1000 ] "
+             "/FontMatrix [ 0.001 0 0 0.001 0 0 ] /FirstChar 65 /LastChar 66 "
+             "/Widths [ 1000 1000 ] "
+             "/Encoding << /Type /Encoding /Differences [ 65 /A /B ] >> "
+             "/CharProcs << /A 6 0 R /B 7 0 R >> >>");
+    b.add(6, "<< /Length " + std::to_string(cp_a.size()) + " >>\nstream\n" + cp_a + "\nendstream");
+    b.add(7, "<< /Length " + std::to_string(cp_b.size()) + " >>\nstream\n" + cp_b + "\nendstream");
+    const std::string pdf = b.finish(8, 1);
+
+    auto doc = model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_REQUIRE(bool(doc));
+
+    const auto ps = model::pages(*doc);
+    BOOST_REQUIRE(ps.size() == 1u);
+
+    render::options_t opts;
+    opts.dpi = 72.0;
+    const auto s = render::render_page(*doc, ps[0], opts);
+    BOOST_REQUIRE(s.width == 120 && s.height == 100);
+
+    // 'A' at PDF x=10..50, y=25..75 -> Cairo x=10..50, y=25..75: blue (d1 ignored red).
+    BOOST_TEST(s.pixels[50 * 120 + 30] == 0xff0000ffu);
+    // 'B' at PDF x=60..100, y=25..75 -> Cairo x=60..100, y=25..75: green (d0).
+    BOOST_TEST(s.pixels[50 * 120 + 80] == 0xff00ff00u);
+    // Outside glyphs: white.
+    BOOST_TEST(s.pixels[10 * 120 + 10] == 0xffffffffu);
+
+    // Text extraction sees "AB".
+    render::font_cache_t fc;
+    const auto txt = render::extract_page_text(*doc, ps[0], fc);
+    BOOST_TEST(txt.text.find("AB") != std::string::npos);
+}
+
+// Text clipping mode Tr 7 (invisible clip): subsequent full-page red fill
+// paints only inside the glyph outline, leaving outside pixels white.
+BOOST_AUTO_TEST_CASE(text_clip_mode_tr7)
+{
+    const std::string ops =
+        "q BT /F1 80 Tf 7 Tr 15 20 Td (I) Tj ET "
+        "1 0 0 rg 0 0 100 100 re f Q";
+
+    pdf_builder b;
+    b.add(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    b.add(2, "<< /Type /Pages /Kids [ 3 0 R ] /Count 1 /MediaBox [ 0 0 100 100 ] >>");
+    b.add(3, "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>");
+    b.add(4, "<< /Length " + std::to_string(ops.size()) + " >>\nstream\n" + ops + "\nendstream");
+    b.add(5, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+    const std::string pdf = b.finish(6, 1);
+
+    auto doc = model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_REQUIRE(bool(doc));
+
+    render::options_t opts;
+    opts.dpi = 72.0;
+    const auto s = render::render_page(*doc, model::pages(*doc)[0], opts);
+    BOOST_REQUIRE(s.width == 100 && s.height == 100);
+
+    // Corner outside glyph must remain white.
+    BOOST_TEST(s.pixels[5 * 100 + 90] == 0xffffffffu);
+    // Red pixels must appear inside the glyph outline (and not cover the whole page).
+    size_t red_px = 0;
+    for (uint32_t px : s.pixels)
+        if (((px >> 16) & 0xffu) > 200u && ((px >> 8) & 0xffu) < 50u && (px & 0xffu) < 50u)
+            ++red_px;
+    BOOST_TEST(red_px > 50u);
+    BOOST_TEST(red_px < 5000u);
+}
+
+// Tiling patterns (/PatternType 1: colored + uncolored) and CIE /Lab color space.
+BOOST_AUTO_TEST_CASE(tiling_patterns_and_lab_colorspace)
+{
+    // Left half (x=0..50): colored 20x20 checkerboard tiling pattern (red/white).
+    // Top-right (x=50..100, PDF y=50..100): uncolored pattern tinted pure blue.
+    // Bottom-right (x=50..100, PDF y=0..50): CIE /Lab white (100,0,0) vs mid-gray (50,0,0).
+    const std::string ops =
+        "q /Pattern cs /PCol scn 0 0 50 100 re f Q "
+        "q /CSPatUncol cs 0 0 1 /PUncol scn 50 50 50 50 re f Q "
+        "q /CSLab cs 50 0 0 scn 50 0 50 50 re f Q";
+    // Colored 20x20 tile: bottom-left 10x10 red, top-right 10x10 red.
+    const std::string p_col = "1 0 0 rg 0 0 10 10 re f 10 10 10 10 re f";
+    // Uncolored 20x20 tile: full solid cell tinted by scn.
+    const std::string p_uncol = "0 0 20 20 re f";
+
+    pdf_builder b;
+    b.add(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    b.add(2, "<< /Type /Pages /Kids [ 3 0 R ] /Count 1 /MediaBox [ 0 0 100 100 ] >>");
+    b.add(3, "<< /Type /Page /Parent 2 0 R /Resources << "
+             "/Pattern << /PCol 5 0 R /PUncol 6 0 R >> "
+             "/ColorSpace << /CSPatUncol [ /Pattern /DeviceRGB ] "
+             "/CSLab [ /Lab << /WhitePoint [ 0.9642 1.0 0.8249 ] >> ] >> >> "
+             "/Contents 4 0 R >>");
+    b.add(4, "<< /Length " + std::to_string(ops.size()) + " >>\nstream\n" + ops + "\nendstream");
+    b.add(5, "<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 "
+             "/BBox [ 0 0 20 20 ] /XStep 20 /YStep 20 "
+             "/Length " + std::to_string(p_col.size()) + " >>\nstream\n" +
+             p_col + "\nendstream");
+    b.add(6, "<< /Type /Pattern /PatternType 1 /PaintType 2 /TilingType 1 "
+             "/BBox [ 0 0 20 20 ] /XStep 20 /YStep 20 "
+             "/Length " + std::to_string(p_uncol.size()) + " >>\nstream\n" +
+             p_uncol + "\nendstream");
+    const std::string pdf = b.finish(7, 1);
+
+    auto doc = model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_REQUIRE(bool(doc));
+
+    render::options_t opts;
+    opts.dpi = 72.0;
+    const auto s = render::render_page(*doc, model::pages(*doc)[0], opts);
+    BOOST_REQUIRE(s.width == 100 && s.height == 100);
+
+    // Colored tiling pattern at PDF (5,5) -> Cairo (5,95): red; PDF (15,5) -> Cairo (15,95): white.
+    BOOST_TEST(s.pixels[95 * 100 + 5] == 0xffff0000u);
+    BOOST_TEST(s.pixels[95 * 100 + 15] == 0xffffffffu);
+    // Repeated tile at PDF (25,25) -> Cairo (25,75): red.
+    BOOST_TEST(s.pixels[75 * 100 + 25] == 0xffff0000u);
+
+    // Uncolored tiling pattern tinted blue at top-right (Cairo x=75, y=25): blue.
+    BOOST_TEST(s.pixels[25 * 100 + 75] == 0xff0000ffu);
+
+    // CIE Lab (L=50, a=0, b=0) -> neutral mid-gray (~119, 119, 119).
+    const uint32_t lab_px = s.pixels[75 * 100 + 75];
+    const uint32_t lr = (lab_px >> 16) & 0xffu;
+    const uint32_t lg = (lab_px >> 8) & 0xffu;
+    const uint32_t lb = lab_px & 0xffu;
+    BOOST_TEST(lr > 105u);
+    BOOST_TEST(lr < 135u);
+    BOOST_TEST(lg > 105u);
+    BOOST_TEST(lg < 135u);
+    BOOST_TEST(lb > 105u);
+    BOOST_TEST(lb < 135u);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

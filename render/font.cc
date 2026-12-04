@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 
 namespace ypdf::render {
@@ -556,7 +557,10 @@ font_t::decode(const std::string &raw_bytes) const
         } else {
             const int idx = int(code) - first_char;
             if (idx >= 0 && size_t(idx) < widths.size()) {
-                g.width = widths[size_t(idx)];
+                g.width = is_type3
+                              ? widths[size_t(idx)] *
+                                    std::hypot(font_matrix[0], font_matrix[1]) * 1000.0
+                              : widths[size_t(idx)];
                 have_w = true;
             }
         }
@@ -649,10 +653,23 @@ font_cache_t::get(model::doc_t &doc, const ast::dict_t &font_dict)
                 f->widths.push_back(v ? as_num(*v, 500.0) : 500.0);
             }
         }
+
+        if (subtype && *subtype == "/Type3") {
+            f->is_type3 = true;
+            if (const auto *fm = model::resolve_if< ast::array_t >(doc, font_dict, "/FontMatrix");
+                fm && fm->size() == 6) {
+                for (size_t i = 0; i < 6; ++i) {
+                    const ast::obj_t *v = model::resolve(doc, (*fm)[i]);
+                    f->font_matrix[i] = v ? as_num(*v, f->font_matrix[i]) : f->font_matrix[i];
+                }
+            }
+            f->char_procs      = model::resolve_if< ast::dict_t >(doc, font_dict, "/CharProcs");
+            f->type3_resources = model::resolve_if< ast::dict_t >(doc, font_dict, "/Resources");
+        }
     }
 
     // Try embedded font program first (/FontFile2, /FontFile3, /FontFile).
-    if (ft_lib) {
+    if (ft_lib && !f->is_type3) {
         if (const auto *fd = model::resolve_if< ast::dict_t >(doc, *desc_owner, "/FontDescriptor")) {
             if (const ast::obj_t *mw = model::resolve(doc, *fd, "/MissingWidth"))
                 f->default_width = as_num(*mw, f->default_width);

@@ -42,8 +42,13 @@ struct font_t
     bool   is_cid        = false;
     bool   cid_identity  = false;
     bool   is_embedded   = false;
+    bool   is_type3      = false;
     int    first_char    = 0;
     double default_width = 500.0;
+
+    std::array< double, 6 >       font_matrix{ 0.001, 0, 0, 0.001, 0, 0 };
+    const parser::ast::dict_t    *char_procs      = nullptr;
+    const parser::ast::dict_t    *type3_resources = nullptr;
 
     std::vector< double >                         widths;
     std::unordered_map< uint32_t, double >        cid_widths;
