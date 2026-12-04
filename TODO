@@ -515,15 +515,7 @@ no rendering, no decryption, no class hierarchy.
     =xpdf-corpus/solid= (264 PDFs) to =mean-ssim=0.9983 mean-mae=0.0006=.
     Covered by =optional_content_default_off_hidden= in =render/render_test.cc=.
     =dflt-stroke-after-fill.pdf= uses tiling patterns (=/Pattern cs=, =/P0 scn=),
-    queued separately below.
-
-- [ ] Support PDF tiling patterns (=/Pattern= color space, =/PatternType 1=).
-  - Source: =render/render.cc=.
-  - Affects =dflt-stroke-after-fill.pdf= (=ssim=0.5942=) and pattern-filled
-    documents in =mupdf-tests/pdf=.
-  - Fix: parse =/Resources /Pattern= dicts and back =scn=/=SCN= with a repeating
-    Cairo surface pattern (=CAIRO_EXTEND_REPEAT=).
-  - Check: =tools/xrender-oracle.sh= on =dflt-stroke-after-fill.pdf=.
+    queued under Renderer/Viewer Roadmap (Occasional) below.
 
 * Viewer (=viewer/main.cc=)
 
@@ -535,6 +527,107 @@ no rendering, no decryption, no class hierarchy.
     added O(1) =estimated_max_y()= + =pending_scroll_bottom= applied inside
     =rebuild_page()= during =draw()=.  Both upward and downward key-repeats now
     coalesce cleanly without starving frame presentation.
+
+* Renderer and viewer roadmap (by everyday frequency)
+
+** Everyday (encountered regularly in real PDFs)
+
+- [X] Render annotation appearance streams (=/Annots= -> =/AP /N=).
+  - Source: =render/render.cc=.
+  - DONE: added =render_annotations()= mapping =/AP /N= (and stateful =/AS=
+    subdicts) from =/BBox= onto =/Rect=, skipping Hidden (=0x02=), NoView
+    (=0x20=), and default-OFF =/OC= entries; runs in both =render_page()= and
+    =extract_page_text()=.  Covered by =annotation_appearances_and_hidden_flags=
+    in =render/render_test.cc=.
+
+- [X] Support ExtGState blend modes (=/BM=) and soft masks (=/SMask=).
+  - Source: =render/render.cc=.
+  - DONE: mapped all 16 PDF =/BM= operators to Cairo operators, and built
+    offscreen A8 soft-mask surfaces for =/SMask= =/Alpha= and =/Luminosity=
+    (with =/BC= backdrop and =/TR= transfer function) applied via
+    =smask_scope_t=.  Covered by =extgstate_blend_mode_and_smask= in
+    =render/render_test.cc=.
+
+- [X] Support linear and radial shadings (=sh=, =/ShadingType= 2 & 3) and
+  shading patterns (=/PatternType 2=).
+  - Source: =render/func.{hh,cc}=, =render/render.cc=.
+  - DONE: added PDF Function evaluator (Types 0/2/3/4 + =/Identity= + function
+    arrays) in =render/func.{hh,cc}= and Cairo linear/radial gradient patterns
+    with =/Coords=, =/Domain=, symmetric/asymmetric =/Extend=, =/BBox=, and
+    =/Background= for both =sh= and =/PatternType 2=.  Covered by
+    =shading_and_separation_colorspace= in =render/render_test.cc=.
+
+- [X] Resolve named color spaces in =cs=/=scn= (=/Separation=, =/DeviceN=,
+  =/Indexed=, =/ICCBased=, =/CalGray=, =/CalRGB=).
+  - Source: =render/render.cc=.
+  - DONE: replaced arity-based =scn= guessing with resolved =cs_state_t=
+    evaluating =/TintTransform= functions for =/Separation= (incl. =/None= and
+    =/All=) and =/DeviceN=, plus =/Indexed= LUT lookup and =/ICCBased= /
+    =/CalGray= / =/CalRGB=.  Covered by =shading_and_separation_colorspace= in
+    =render/render_test.cc= (lifted =mupdf-tests/pdf= mean SSIM =0.7876 ->
+    0.7959=, =Bug6901014_CityMap-evince= =0.1862 -> 0.5012=).
+
+- [X] Viewer: scroll to search match, =Ctrl-D=/=Ctrl-U= half-page motion,
+  =/Outlines= TOC overlay (=Tab=), and clickable internal =/Link= annotations
+  with vim jump history (=Ctrl-O=/=Ctrl-I=).
+  - Source: =render/render.{hh,cc}=, =viewer/main.cc=.
+  - DONE: added =extract_outline()= (UTF-16BE/UTF-8/PDFDocEncoding titles +
+    direct & named dests via =/Dests= and =/Names /Dests=) and
+    =extract_page_links()= in =render/render.{hh,cc}=; wired =Tab= TOC overlay,
+    hand cursor + click-to-jump links, =Ctrl-O=/=Ctrl-I= jumplist,
+    =Ctrl-D=/=Ctrl-U= half-page pan, and zoomed search hit centering in
+    =viewer/main.cc=.  Covered by =outline_and_internal_links= in
+    =render/render_test.cc=.
+
+** Occasional (specific families of PDFs)
+
+- [ ] Support Type 3 fonts (glyph drawing procedures).
+  - Source: =render/font.{hh,cc}=, =render/render.cc=.
+  - Older TeX/=dvips= papers, specialty math symbols, and scanned-typeset docs.
+  - Fix: execute =/CharProcs= streams under =/FontMatrix= for =/Subtype /Type3=.
+  - Check: unit test in =render/render_test.cc= + =xrender-oracle.sh=.
+
+- [ ] Viewer: text selection / clipboard copy and mouse drag-pan.
+  - Source: =viewer/main.cc=.
+  - Fix: map pointer drag to glyph rects (=extract_page_text=) and copy via
+    =SDL_SetClipboardText()=; middle/left drag-pan when zoomed.
+
+- [ ] Viewer: adjacent-page prefetch cache and =meson install= target for
+  =ypdf-view=.
+  - Source: =viewer/main.cc=, =viewer/meson.build=.
+
+- [ ] Support PDF tiling patterns (=/Pattern= color space, =/PatternType 1=).
+  - Source: =render/render.cc=.
+  - Affects =dflt-stroke-after-fill.pdf= (=ssim=0.5942=), hatched plots, and
+    CAD drawings.
+  - Fix: parse =/Resources /Pattern= dicts and back =scn=/=SCN= with a repeating
+    Cairo surface pattern (=CAIRO_EXTEND_REPEAT=).
+  - Check: =tools/xrender-oracle.sh= on =dflt-stroke-after-fill.pdf=.
+
+- [ ] Support text clipping modes (=Tr= 4-7).
+  - Source: =render/render.cc=.
+  - Fix: accumulate glyph paths into the current clipping path when =Tr= is
+    4, 5, 6, or 7.
+
+- [ ] True ICC profile / Lab / JPX YCC color conversion.
+  - Source: =render/image.cc=, =render/render.cc=.
+  - Affects subtle hue shifts in ICC/CMYK photography and
+    =j2kp4-file*-ycc*.pdf=.
+
+** Rare / Specialized
+
+- [ ] Encryption / decryption (RC4, AES-128, AES-256).
+  - Affects the 3 encrypted =tiger-*= files in =mupdf-tests/pdf= and
+    password-protected statements.
+
+- [ ] Mesh shadings (=/ShadingType= 4-7: Gouraud, Coons, tensor-product).
+  - Source: =render/render.cc=.
+
+- [ ] Page labels (=/PageLabels=) in status bar and =:<label>= jump.
+  - Source: =render/render.{hh,cc}=, =viewer/main.cc=.
+
+- [ ] Interactive OCG layer toggling and overprint simulation (=/OP=, =/op=).
+  - Source: =render/render.cc=, =viewer/main.cc=.
 
 * Design constraints
 

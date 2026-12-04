@@ -8,14 +8,18 @@
 //
 // Keys (zathura / vim style):
 //   j/k/h/l, arrows, wheel : pan (j/k step pages at top/bottom edge)
+//   Ctrl-D / Ctrl-U        : half-page down / up
 //   Space/PgDn/J           : next page
 //   Backspace/PgUp/K       : previous page
 //   gg / G / <N>G          : first / last / page N
+//   Tab                    : toggle document outline (TOC) overlay
+//   Click link             : follow internal PDF link
+//   Ctrl-O / Ctrl-I        : jump backward / forward in jump history
 //   a / s / + / - / 0      : fit-page / fit-width / zoom in / out / 100%
 //   r / R                  : rotate +90 / -90 degrees
 //   :                      : command bar (:N jump to page, :q quit)
 //   / / ? / n / N          : vim forward/backward search & next/prev match
-//   q / Esc                : quit (Esc cancels prompt or clears search first)
+//   q / Esc                : quit (Esc cancels prompt/TOC or clears search first)
 //
 
 #include "render.hh"
@@ -30,6 +34,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -64,6 +69,10 @@ struct viewer_t
     SDL_Renderer *ren = nullptr;
     SDL_Texture  *page_tex   = nullptr;
     SDL_Texture  *status_tex = nullptr;
+    SDL_Texture  *toc_tex    = nullptr;
+    SDL_Cursor   *cur_arrow  = nullptr;
+    SDL_Cursor   *cur_hand   = nullptr;
+    bool          hand_cursor = false;
 
     int page_idx     = 0;
     int extra_rotate = 0;
@@ -74,6 +83,7 @@ struct viewer_t
     int surf_w = 0, surf_h = 0;
     int scroll_x = 0, scroll_y = 0;
     bool pending_scroll_bottom = false;
+    std::optional< model::rect_t > pending_focus_rect;
 
     input_mode_t mode = input_mode_t::normal;
     std::string  prompt_buf;
@@ -85,6 +95,18 @@ struct viewer_t
     bool                              search_backward = false;
     std::vector< render::search_hit_t > hits;
     int                               hit_idx = -1;
+
+    // Document outline (TOC) overlay, page links, and vim jump history.
+    bool                                outline_loaded = false;
+    std::vector< render::outline_item_t > outline;
+    bool                                toc_open = false;
+    bool                                dirty_toc = false;
+    int                                 toc_sel = 0;
+    int                                 toc_scroll = 0;
+    int                                 toc_w = 0, toc_h = 0;
+    std::vector< render::link_t >       page_links;
+    std::vector< int >                  jump_hist;
+    int                                 jump_pos = -1;
 
     bool dirty_page   = true;
     bool dirty_status = true;
@@ -101,6 +123,9 @@ struct viewer_t
     {
         if (page_tex) SDL_DestroyTexture(page_tex);
         if (status_tex) SDL_DestroyTexture(status_tex);
+        if (toc_tex) SDL_DestroyTexture(toc_tex);
+        if (cur_arrow) SDL_FreeCursor(cur_arrow);
+        if (cur_hand) SDL_FreeCursor(cur_hand);
         if (ren) SDL_DestroyRenderer(ren);
         if (win) SDL_DestroyWindow(win);
     }
@@ -129,6 +154,9 @@ struct viewer_t
             std::fprintf(stderr, "ypdf-view: SDL_CreateRenderer: %s\n", SDL_GetError());
             return false;
         }
+
+        cur_arrow = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_ARROW);
+        cur_hand  = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_HAND);
 
         return true;
     }
@@ -199,6 +227,162 @@ struct viewer_t
         scroll_y = std::clamp(scroll_y, 0, max_y);
     }
 
+    bool pdf_to_surface(double px, double py, double &sx, double &sy) const
+    {
+        const auto &p = pages[size_t(page_idx)];
+        const auto box = model::effective_crop_box(p);
+        if (!box)
+            return false;
+        const double s = std::clamp(cur_dpi, 18.0, 600.0) / 72.0;
+        const int rot = (((p.rotate + extra_rotate) % 360) + 360) % 360;
+        switch (rot) {
+        case 90:
+            sx = (py - box->y1) * s;
+            sy = (px - box->x1) * s;
+            break;
+        case 180:
+            sx = (box->x2 - px) * s;
+            sy = (py - box->y1) * s;
+            break;
+        case 270:
+            sx = (box->y2 - py) * s;
+            sy = (box->x2 - px) * s;
+            break;
+        default:
+            sx = (px - box->x1) * s;
+            sy = (box->y2 - py) * s;
+            break;
+        }
+        return true;
+    }
+
+    bool surface_to_pdf(double sx, double sy, double &px, double &py) const
+    {
+        const auto &p = pages[size_t(page_idx)];
+        const auto box = model::effective_crop_box(p);
+        if (!box)
+            return false;
+        const double s = std::clamp(cur_dpi, 18.0, 600.0) / 72.0;
+        const int rot = (((p.rotate + extra_rotate) % 360) + 360) % 360;
+        switch (rot) {
+        case 90:
+            px = box->x1 + sy / s;
+            py = box->y1 + sx / s;
+            break;
+        case 180:
+            px = box->x2 - sx / s;
+            py = box->y1 + sy / s;
+            break;
+        case 270:
+            px = box->x2 - sy / s;
+            py = box->y2 - sx / s;
+            break;
+        default:
+            px = box->x1 + sx / s;
+            py = box->y2 - sy / s;
+            break;
+        }
+        return true;
+    }
+
+    void page_origin(int &ox, int &oy) const
+    {
+        int rw = 1, rh = 1;
+        SDL_GetRendererOutputSize(ren, &rw, &rh);
+        const int vh = std::max(1, rh - kStatusHeight);
+        ox = (surf_w + 2 * kMargin <= rw) ? (rw - surf_w) / 2 : (kMargin - scroll_x);
+        oy = (surf_h + 2 * kMargin <= vh) ? (vh - surf_h) / 2 : (kMargin - scroll_y);
+    }
+
+    void window_to_renderer(int wx, int wy, int &rx, int &ry) const
+    {
+        int ww = 1, wh = 1, rw = 1, rh = 1;
+        SDL_GetWindowSize(win, &ww, &wh);
+        SDL_GetRendererOutputSize(ren, &rw, &rh);
+        rx = (ww > 0) ? int(std::lround(double(wx) * double(rw) / double(ww))) : wx;
+        ry = (wh > 0) ? int(std::lround(double(wy) * double(rh) / double(wh))) : wy;
+    }
+
+    int link_at_window_pos(int wx, int wy) const
+    {
+        if (toc_open || page_links.empty() || surf_w <= 0 || surf_h <= 0)
+            return -1;
+        int rx = 0, ry = 0;
+        window_to_renderer(wx, wy, rx, ry);
+        int ox = 0, oy = 0;
+        page_origin(ox, oy);
+        const double sx = double(rx - ox);
+        const double sy = double(ry - oy);
+        if (sx < 0.0 || sy < 0.0 || sx > double(surf_w) || sy > double(surf_h))
+            return -1;
+        double px = 0.0, py = 0.0;
+        if (!surface_to_pdf(sx, sy, px, py))
+            return -1;
+        for (const auto &lnk : page_links) {
+            if (px >= lnk.rect.x1 && px <= lnk.rect.x2 &&
+                py >= lnk.rect.y1 && py <= lnk.rect.y2)
+                return lnk.page_idx;
+        }
+        return -1;
+    }
+
+    void set_hand_cursor(bool on)
+    {
+        if (on == hand_cursor)
+            return;
+        hand_cursor = on;
+        if (on && cur_hand)
+            SDL_SetCursor(cur_hand);
+        else if (!on && cur_arrow)
+            SDL_SetCursor(cur_arrow);
+    }
+
+    void scroll_to_rect(const model::rect_t &r)
+    {
+        double sx = 0.0, sy = 0.0;
+        if (!pdf_to_surface(0.5 * (r.x1 + r.x2), 0.5 * (r.y1 + r.y2), sx, sy))
+            return;
+        int vw = 1, vh = 1;
+        viewport_size(vw, vh);
+        scroll_x = int(std::lround(sx)) + kMargin - vw / 2;
+        scroll_y = int(std::lround(sy)) + kMargin - vh / 2;
+        clamp_scroll();
+    }
+
+    void record_jump(int from_page)
+    {
+        const size_t keep = (jump_pos >= 0) ? size_t(jump_pos + 1) : 0u;
+        if (keep < jump_hist.size())
+            jump_hist.resize(keep);
+        if (jump_hist.empty() || jump_hist.back() != from_page) {
+            jump_hist.push_back(from_page);
+            if (jump_hist.size() > 128)
+                jump_hist.erase(jump_hist.begin());
+        }
+        jump_pos = int(jump_hist.size()) - 1;
+    }
+
+    void jump_back()
+    {
+        if (jump_hist.empty() || jump_pos < 0)
+            return;
+        if (jump_pos == int(jump_hist.size()) - 1 && jump_hist.back() != page_idx)
+            jump_hist.push_back(page_idx);
+        const int target = jump_hist[size_t(jump_pos)];
+        --jump_pos;
+        goto_page(target);
+    }
+
+    void jump_forward()
+    {
+        if (jump_hist.empty() || jump_pos + 2 >= int(jump_hist.size()))
+            return;
+        jump_pos += 2;
+        const int target = jump_hist[size_t(jump_pos)];
+        --jump_pos;
+        goto_page(target);
+    }
+
     void rebuild_page()
     {
         cur_dpi = compute_dpi();
@@ -220,6 +404,8 @@ struct viewer_t
         const auto surf = render::render_page(
             doc, pages[size_t(page_idx)], opts, &fonts,
             hls.empty() ? nullptr : &hls);
+        page_links = render::extract_page_links(doc, pages[size_t(page_idx)], pages);
+
         if (page_tex) {
             SDL_DestroyTexture(page_tex);
             page_tex = nullptr;
@@ -237,7 +423,11 @@ struct viewer_t
             surf_w = surf_h = 0;
         }
 
-        if (pending_scroll_bottom) {
+        if (pending_focus_rect) {
+            scroll_to_rect(*pending_focus_rect);
+            pending_focus_rect.reset();
+            pending_scroll_bottom = false;
+        } else if (pending_scroll_bottom) {
             int vw = 1, vh = 1;
             viewport_size(vw, vh);
             scroll_y = std::max(0, surf_h + 2 * kMargin - vh);
@@ -247,6 +437,260 @@ struct viewer_t
         clamp_scroll();
         dirty_page = false;
         dirty_status = true;
+    }
+
+    static constexpr int kTocHeaderH = 28;
+    static constexpr int kTocRowH    = 22;
+
+    int toc_visible_rows() const
+    {
+        int vw = 1, vh = 1;
+        viewport_size(vw, vh);
+        return std::max(1, (vh - kTocHeaderH - 8) / kTocRowH);
+    }
+
+    void clamp_toc()
+    {
+        if (outline.empty()) {
+            toc_sel = toc_scroll = 0;
+            return;
+        }
+        toc_sel = std::clamp(toc_sel, 0, int(outline.size()) - 1);
+        const int vis = toc_visible_rows();
+        if (toc_sel < toc_scroll)
+            toc_scroll = toc_sel;
+        else if (toc_sel >= toc_scroll + vis)
+            toc_scroll = toc_sel - vis + 1;
+        const int max_scroll = std::max(0, int(outline.size()) - vis);
+        toc_scroll = std::clamp(toc_scroll, 0, max_scroll);
+    }
+
+    void toggle_toc()
+    {
+        if (toc_open) {
+            toc_open = false;
+            dirty_status = true;
+            return;
+        }
+        if (!outline_loaded) {
+            outline = render::extract_outline(doc, pages);
+            outline_loaded = true;
+        }
+        if (outline.empty()) {
+            status_msg = "no document outline";
+            dirty_status = true;
+            return;
+        }
+
+        // Pre-select the last outline entry at or before the current page.
+        toc_sel = 0;
+        for (size_t i = 0; i < outline.size(); ++i) {
+            if (outline[i].page_idx >= 0 && outline[i].page_idx <= page_idx)
+                toc_sel = int(i);
+        }
+        toc_open = true;
+        set_hand_cursor(false);
+        clamp_toc();
+        dirty_toc = true;
+        dirty_status = true;
+    }
+
+    void rebuild_toc()
+    {
+        int vw = 1, vh = 1;
+        viewport_size(vw, vh);
+        toc_w = std::clamp(int(vw * 0.62), 260, std::min(vw, 680));
+        toc_h = vh;
+        clamp_toc();
+
+        std::vector< uint32_t > buf(size_t(toc_w) * size_t(toc_h), 0xf018181cu);
+        cairo_surface_t *cs = cairo_image_surface_create_for_data(
+            reinterpret_cast< unsigned char * >(buf.data()),
+            CAIRO_FORMAT_ARGB32, toc_w, toc_h, toc_w * 4);
+        cairo_t *cr = cairo_create(cs);
+
+        // Right border line.
+        cairo_set_source_rgb(cr, 0.30, 0.30, 0.34);
+        cairo_rectangle(cr, toc_w - 1, 0, 1, toc_h);
+        cairo_fill(cr);
+
+        // Header strip.
+        cairo_set_source_rgb(cr, 0.14, 0.14, 0.17);
+        cairo_rectangle(cr, 0, 0, toc_w - 1, kTocHeaderH);
+        cairo_fill(cr);
+        cairo_set_source_rgb(cr, 0.28, 0.28, 0.32);
+        cairo_rectangle(cr, 0, kTocHeaderH - 1, toc_w - 1, 1);
+        cairo_fill(cr);
+
+        cairo_select_font_face(cr, "monospace", CAIRO_FONT_SLANT_NORMAL,
+                               CAIRO_FONT_WEIGHT_BOLD);
+        cairo_set_font_size(cr, 13.0);
+        cairo_set_source_rgb(cr, 0.90, 0.90, 0.94);
+        char hdr[128];
+        std::snprintf(hdr, sizeof hdr,
+                      "Outline (%zu)  [j/k move, Enter jump, Tab/Esc close]",
+                      outline.size());
+        cairo_move_to(cr, 10.0, 19.0);
+        cairo_show_text(cr, hdr);
+
+        cairo_select_font_face(cr, "monospace", CAIRO_FONT_SLANT_NORMAL,
+                               CAIRO_FONT_WEIGHT_NORMAL);
+        cairo_set_font_size(cr, 13.0);
+
+        const int vis = toc_visible_rows();
+        const int end = std::min(int(outline.size()), toc_scroll + vis);
+        for (int i = toc_scroll; i < end; ++i) {
+            const int row = i - toc_scroll;
+            const int y = kTocHeaderH + 4 + row * kTocRowH;
+            const auto &it = outline[size_t(i)];
+
+            if (i == toc_sel) {
+                cairo_set_source_rgb(cr, 0.24, 0.36, 0.56);
+                cairo_rectangle(cr, 4, y, toc_w - 9, kTocRowH);
+                cairo_fill(cr);
+            }
+
+            char pg[24] = "";
+            if (it.page_idx >= 0)
+                std::snprintf(pg, sizeof pg, "%d", it.page_idx + 1);
+            cairo_text_extents_t pext{};
+            cairo_text_extents(cr, pg, &pext);
+            const double pg_x = double(toc_w) - pext.width - 14.0;
+
+            const double indent = 12.0 + double(std::min(it.depth, 8)) * 14.0;
+            const double max_title_w = std::max(40.0, pg_x - indent - 12.0);
+
+            // Clip title cleanly so it never collides with page number.
+            cairo_save(cr);
+            cairo_rectangle(cr, indent, y, max_title_w, kTocRowH);
+            cairo_clip(cr);
+            cairo_set_source_rgb(cr,
+                                 (i == toc_sel) ? 1.0 : 0.85,
+                                 (i == toc_sel) ? 1.0 : 0.85,
+                                 (i == toc_sel) ? 1.0 : 0.88);
+            cairo_move_to(cr, indent, double(y) + 15.0);
+            cairo_show_text(cr, it.title.c_str());
+            cairo_restore(cr);
+
+            if (pg[0]) {
+                cairo_set_source_rgb(cr,
+                                     (i == toc_sel) ? 0.95 : 0.58,
+                                     (i == toc_sel) ? 0.95 : 0.60,
+                                     (i == toc_sel) ? 1.00 : 0.66);
+                cairo_move_to(cr, pg_x, double(y) + 15.0);
+                cairo_show_text(cr, pg);
+            }
+        }
+
+        cairo_destroy(cr);
+        cairo_surface_flush(cs);
+        cairo_surface_destroy(cs);
+
+        if (toc_tex)
+            SDL_DestroyTexture(toc_tex);
+        toc_tex = SDL_CreateTexture(
+            ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, toc_w, toc_h);
+        if (toc_tex) {
+            SDL_SetTextureBlendMode(toc_tex, SDL_BLENDMODE_BLEND);
+            SDL_UpdateTexture(toc_tex, nullptr, buf.data(), toc_w * 4);
+        }
+        dirty_toc = false;
+    }
+
+    void handle_toc_key(const SDL_Keysym &ks)
+    {
+        const bool shift = (ks.mod & KMOD_SHIFT) != 0;
+        const bool ctrl  = (ks.mod & KMOD_CTRL) != 0;
+        const int vis = toc_visible_rows();
+
+        if (ctrl && ks.sym == SDLK_c) {
+            running = false;
+            return;
+        }
+        if (ctrl && ks.sym == SDLK_d) {
+            toc_sel += std::max(1, vis / 2);
+            clamp_toc();
+            dirty_toc = true;
+            return;
+        }
+        if (ctrl && ks.sym == SDLK_u) {
+            toc_sel -= std::max(1, vis / 2);
+            clamp_toc();
+            dirty_toc = true;
+            return;
+        }
+
+        switch (ks.sym) {
+        case SDLK_TAB:
+        case SDLK_ESCAPE:
+        case SDLK_q:
+            toc_open = false;
+            dirty_status = true;
+            break;
+        case SDLK_j:
+        case SDLK_DOWN:
+            ++toc_sel;
+            clamp_toc();
+            dirty_toc = true;
+            break;
+        case SDLK_k:
+        case SDLK_UP:
+            --toc_sel;
+            clamp_toc();
+            dirty_toc = true;
+            break;
+        case SDLK_PAGEDOWN:
+        case SDLK_SPACE:
+            toc_sel += vis;
+            clamp_toc();
+            dirty_toc = true;
+            break;
+        case SDLK_PAGEUP:
+        case SDLK_BACKSPACE:
+            toc_sel -= vis;
+            clamp_toc();
+            dirty_toc = true;
+            break;
+        case SDLK_HOME:
+            toc_sel = 0;
+            clamp_toc();
+            dirty_toc = true;
+            break;
+        case SDLK_END:
+            toc_sel = int(outline.size()) - 1;
+            clamp_toc();
+            dirty_toc = true;
+            break;
+        case SDLK_g:
+            if (shift) {
+                toc_sel = int(outline.size()) - 1;
+                pending_g = false;
+            } else if (pending_g) {
+                toc_sel = 0;
+                pending_g = false;
+            } else {
+                pending_g = true;
+                return;
+            }
+            clamp_toc();
+            dirty_toc = true;
+            break;
+        case SDLK_RETURN:
+        case SDLK_KP_ENTER:
+            if (toc_sel >= 0 && toc_sel < int(outline.size())) {
+                const int target = outline[size_t(toc_sel)].page_idx;
+                toc_open = false;
+                if (target >= 0) {
+                    record_jump(page_idx);
+                    goto_page(target);
+                }
+                dirty_status = true;
+            }
+            break;
+        default:
+            break;
+        }
+        pending_g = false;
     }
 
     void rebuild_status()
@@ -322,24 +766,21 @@ struct viewer_t
     {
         if (dirty_page)
             rebuild_page();
+        if (toc_open && dirty_toc)
+            rebuild_toc();
         if (dirty_status)
             rebuild_status();
 
         int rw = 1, rh = 1;
         SDL_GetRendererOutputSize(ren, &rw, &rh);
-        const int vh = std::max(1, rh - kStatusHeight);
 
         // Matte background.
         SDL_SetRenderDrawColor(ren, 0x24, 0x24, 0x24, 0xff);
         SDL_RenderClear(ren);
 
         if (page_tex && surf_w > 0 && surf_h > 0) {
-            const int x = (surf_w + 2 * kMargin <= rw)
-                              ? (rw - surf_w) / 2
-                              : (kMargin - scroll_x);
-            const int y = (surf_h + 2 * kMargin <= vh)
-                              ? (vh - surf_h) / 2
-                              : (kMargin - scroll_y);
+            int x = 0, y = 0;
+            page_origin(x, y);
 
             SDL_Rect dst{ x, y, surf_w, surf_h };
             SDL_RenderCopy(ren, page_tex, nullptr, &dst);
@@ -347,6 +788,11 @@ struct viewer_t
             SDL_SetRenderDrawColor(ren, 0x10, 0x10, 0x10, 0xff);
             SDL_Rect border{ x - 1, y - 1, surf_w + 2, surf_h + 2 };
             SDL_RenderDrawRect(ren, &border);
+        }
+
+        if (toc_open && toc_tex && toc_w > 0 && toc_h > 0) {
+            SDL_Rect tdst{ 0, 0, toc_w, toc_h };
+            SDL_RenderCopy(ren, toc_tex, nullptr, &tdst);
         }
 
         if (status_tex) {
@@ -425,11 +871,14 @@ struct viewer_t
         hit_idx = idx;
         const int target_page = hits[size_t(hit_idx)].page_idx;
         if (target_page != page_idx) {
+            record_jump(page_idx);
             page_idx = target_page;
             scroll_x = 0;
             scroll_y = 0;
             pending_scroll_bottom = false;
         }
+        if (!hits[size_t(hit_idx)].rects.empty())
+            pending_focus_rect = hits[size_t(hit_idx)].rects[0];
         dirty_page = true;
         status_msg = std::string(search_backward ? "?" : "/") + search_query +
                      "  [" + std::to_string(hit_idx + 1) + "/" +
@@ -497,9 +946,10 @@ struct viewer_t
                 running = false;
             } else if (!cmd.empty() && std::isdigit(static_cast< unsigned char >(cmd[0]))) {
                 const int target = std::atoi(cmd.c_str());
-                if (target >= 1 && target <= int(pages.size()))
+                if (target >= 1 && target <= int(pages.size())) {
+                    record_jump(page_idx);
                     goto_page(target - 1);
-                else {
+                } else {
                     status_msg = "page out of range: " + cmd;
                     dirty_status = true;
                 }
@@ -539,6 +989,26 @@ struct viewer_t
             running = false;
             return;
         }
+        if (ctrl && ks.sym == SDLK_d) {
+            int vw = 1, vh = 1;
+            viewport_size(vw, vh);
+            pan_vertical(std::max(64, vh / 2));
+            return;
+        }
+        if (ctrl && ks.sym == SDLK_u) {
+            int vw = 1, vh = 1;
+            viewport_size(vw, vh);
+            pan_vertical(-std::max(64, vh / 2));
+            return;
+        }
+        if (ctrl && ks.sym == SDLK_o) {
+            jump_back();
+            return;
+        }
+        if (ctrl && ks.sym == SDLK_i) {
+            jump_forward();
+            return;
+        }
 
         // Numeric prefix for <N>G jump.
         if (!shift && !ctrl && ks.sym >= SDLK_0 && ks.sym <= SDLK_9 &&
@@ -556,6 +1026,10 @@ struct viewer_t
         switch (ks.sym) {
         case SDLK_q:
             running = false;
+            break;
+
+        case SDLK_TAB:
+            toggle_toc();
             break;
 
         case SDLK_ESCAPE:
@@ -644,6 +1118,7 @@ struct viewer_t
 
         case SDLK_g:
             if (shift) {
+                record_jump(page_idx);
                 if (!count_buf.empty()) {
                     const int n = std::atoi(count_buf.c_str());
                     count_buf.clear();
@@ -655,6 +1130,7 @@ struct viewer_t
             } else if (pending_g) {
                 pending_g = false;
                 count_buf.clear();
+                record_jump(page_idx);
                 goto_page(0);
             } else {
                 pending_g = true;
@@ -662,10 +1138,12 @@ struct viewer_t
             return;
 
         case SDLK_HOME:
+            record_jump(page_idx);
             goto_page(0);
             break;
 
         case SDLK_END:
+            record_jump(page_idx);
             goto_page(int(pages.size()) - 1);
             break;
 
@@ -731,31 +1209,77 @@ struct viewer_t
                             dirty_page = true;
                         else
                             clamp_scroll();
+                        if (toc_open)
+                            dirty_toc = true;
                         dirty_status = true;
                     }
                     break;
 
                 case SDL_KEYDOWN:
-                    if (mode == input_mode_t::normal)
+                    if (toc_open)
+                        handle_toc_key(ev.key.keysym);
+                    else if (mode == input_mode_t::normal)
                         handle_normal_key(ev.key.keysym);
                     else
                         handle_prompt_key(ev.key.keysym);
                     break;
 
                 case SDL_TEXTINPUT:
-                    if (mode != input_mode_t::normal) {
+                    if (!toc_open && mode != input_mode_t::normal) {
                         prompt_buf += ev.text.text;
                         dirty_status = true;
                     }
                     break;
 
+                case SDL_MOUSEMOTION:
+                    set_hand_cursor(link_at_window_pos(ev.motion.x, ev.motion.y) >= 0);
+                    break;
+
+                case SDL_MOUSEBUTTONDOWN:
+                    if (ev.button.button == SDL_BUTTON_LEFT) {
+                        if (toc_open) {
+                            int rx = 0, ry = 0;
+                            window_to_renderer(ev.button.x, ev.button.y, rx, ry);
+                            if (rx >= toc_w) {
+                                toc_open = false;
+                                dirty_status = true;
+                            } else if (ry >= kTocHeaderH + 4) {
+                                const int idx = toc_scroll + (ry - kTocHeaderH - 4) / kTocRowH;
+                                if (idx >= 0 && idx < int(outline.size())) {
+                                    toc_sel = idx;
+                                    const int target = outline[size_t(idx)].page_idx;
+                                    toc_open = false;
+                                    if (target >= 0) {
+                                        record_jump(page_idx);
+                                        goto_page(target);
+                                    }
+                                    dirty_status = true;
+                                }
+                            }
+                        } else {
+                            const int target = link_at_window_pos(ev.button.x, ev.button.y);
+                            if (target >= 0) {
+                                record_jump(page_idx);
+                                goto_page(target);
+                                set_hand_cursor(false);
+                            }
+                        }
+                    }
+                    break;
+
                 case SDL_MOUSEWHEEL: {
-                    const bool ctrl = (SDL_GetModState() & KMOD_CTRL) != 0;
-                    if (ctrl) {
-                        if (ev.wheel.y > 0) zoom_by(1.15);
-                        else if (ev.wheel.y < 0) zoom_by(1.0 / 1.15);
+                    if (toc_open) {
+                        toc_sel -= ev.wheel.y * 3;
+                        clamp_toc();
+                        dirty_toc = true;
                     } else {
-                        pan_vertical(-ev.wheel.y * 48);
+                        const bool ctrl = (SDL_GetModState() & KMOD_CTRL) != 0;
+                        if (ctrl) {
+                            if (ev.wheel.y > 0) zoom_by(1.15);
+                            else if (ev.wheel.y < 0) zoom_by(1.0 / 1.15);
+                        } else {
+                            pan_vertical(-ev.wheel.y * 48);
+                        }
                     }
                 } break;
 
