@@ -17,6 +17,10 @@ executable(
                      cairo_dep, freetype_dep, fontconfig_dep ],
     install : true)
 
+executable(
+    'ypdf-imgcmp', 'imgcmp.cc',
+    dependencies : [ cairo_dep ])
+
 render_test_exe = executable(
     'render_test_exe', 'render_test.cc',
     include_directories : [ includes, render_includes ],

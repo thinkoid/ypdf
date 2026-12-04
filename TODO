@@ -469,6 +469,42 @@ no rendering, no decryption, no class hierarchy.
     synthesized =JPEG_EOI= on truncated input, and added
     =corrupt_dct_rejected_cleanly= in =tests/decode_test.cc=.
 
+* Layer 5 visual oracle findings (=mupdf-tests/pdf= & =xpdf-corpus/solid=)
+
+- [ ] Investigate inverted JBIG2 rendering polarity (=Jbig2_amb_1.pdf=,
+  =Jbig2_amb_2.pdf=, =ssim=-0.0523=).
+  - Source: =render/image.cc=, =include/ypdf/stream/jbig2_input_filter.hh:116=.
+  - Negative SSIM indicates inverted black/white polarity between decoded JBIG2
+    samples and =/Decode= / =/ImageMask= handling.
+  - Fix: inspect =Jbig2_amb_1.pdf='s image dict (=/ImageMask=, =/Decode=,
+    =/ColorSpace=) and align polarity with =pdftoppm=.
+  - Check: =tools/xrender-oracle.sh= on =Jbig2_amb_1.pdf= / =Jbig2_amb_2.pdf=.
+
+- [ ] Support 12-bpc JPX images (=j2kp4-file6-gray-12bpc.pdf=,
+  =j2kp4-file7-icc-3ch-12bpc.pdf=).
+  - Source: =render/image.cc:287= (bpc check) and =read_sample()=.
+  - =jpx_input_filter_t= outputs packed 12-bit samples for 12-bpc JPEG2000
+    streams, which =decode_image()= currently rejects (only 1/2/4/8/16).
+  - Fix: generalize =read_sample()= for arbitrary 1..16-bit packed samples and
+    allow =bpc == 12= in =decode_image()=.
+  - Check: =tools/xrender-oracle.sh= on =j2kp4-file*-12bpc.pdf=.
+
+- [ ] Avoid nearest-neighbor aliasing when downscaling images
+  (=GridDownscaleTest0.pdf=, =GridDownscaleTest90.pdf=).
+  - Source: =render/render.cc:405-411=.
+  - Using =CAIRO_FILTER_NEAREST= when =/Interpolate= is false causes severe
+    moiré when downscaling high-res images below 1:1 device pixels.
+  - Fix: use =CAIRO_FILTER_GOOD= when downscaling (or =/Interpolate true=),
+    keeping =CAIRO_FILTER_NEAREST= only for uninterpolated upscaling.
+  - Check: =tools/xrender-oracle.sh= on =GridDownscaleTest*.pdf= +
+    =render_test= still passes.
+
+- [ ] Inspect =pdf20_pdf20-utf8-test.pdf= (=ssim=0.7877=) and
+  =dflt-stroke-after-fill.pdf= (=ssim=0.5942=).
+  - Source: =render/render.cc=, =render/font.cc=.
+  - Two lowest non-image divergences across =solid= and =mupdf-tests=.
+  - Check: render both with =-v= and diff against =pdftoppm=.
+
 * Design constraints
 
 - [ ] Preserve ypdf's hand-written recursive-descent design.
