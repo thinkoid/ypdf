@@ -2,6 +2,7 @@
 // Copyright 2026 Thinkoid, LLC
 
 #include "render.hh"
+#include "image.hh"
 
 #include <ypdf/content/parse.hh>
 #include <ypdf/parser/ast/string.hh>
@@ -371,6 +372,51 @@ struct gfx_t
         tm = mul(translate(local_x, 0.0), tm);
     }
 
+    void paint_image(const ast::dict_t &dict, const ast::stream_t &raw,
+                     const ast::dict_t *resources)
+    {
+        if (!cr)
+            return;
+
+        const rgba_color_t fill{ gs().fill.r, gs().fill.g, gs().fill.b, gs().fill.a };
+        surface_t img = decode_image(doc, dict, raw, resources, fill);
+        if (img.empty())
+            return;
+
+        cairo_surface_t *is = cairo_image_surface_create_for_data(
+            reinterpret_cast< unsigned char * >(img.pixels.data()),
+            CAIRO_FORMAT_ARGB32, img.width, img.height, img.stride);
+
+        cairo_save(cr);
+        // Clip to the PDF image unit square [0..1, 0..1] so CAIRO_EXTEND_PAD
+        // never smears border pixels outside the image bounds.
+        cairo_rectangle(cr, 0.0, 0.0, 1.0, 1.0);
+        cairo_clip(cr);
+        // Map Cairo image [0..W, 0..H] onto the PDF unit square [0..1, 1..0].
+        cairo_translate(cr, 0.0, 1.0);
+        cairo_scale(cr, 1.0 / double(img.width), -1.0 / double(img.height));
+        cairo_set_source_surface(cr, is, 0.0, 0.0);
+        cairo_pattern_t *pat = cairo_get_source(cr);
+        cairo_pattern_set_extend(pat, CAIRO_EXTEND_PAD);
+
+        bool interp = false;
+        if (const bool *b = model::resolve_if< bool >(doc, dict, "/Interpolate"))
+            interp = *b;
+        else if (const bool *b = model::resolve_if< bool >(doc, dict, "/I"))
+            interp = *b;
+        cairo_pattern_set_filter(pat, interp ? CAIRO_FILTER_GOOD
+                                             : CAIRO_FILTER_NEAREST);
+
+        if (gs().fill.a < 1.0 &&
+            !ast::has(dict, "/ImageMask") && !ast::has(dict, "/IM"))
+            cairo_paint_with_alpha(cr, gs().fill.a);
+        else
+            cairo_paint(cr);
+        cairo_restore(cr);
+
+        cairo_surface_destroy(is);
+    }
+
     void exec_xobject(const ast::dict_t *resources, const ast::name_t &name)
     {
         if (!resources || form_depth >= 16)
@@ -391,6 +437,10 @@ struct gfx_t
 
         const auto *subtype =
             model::resolve_if< ast::name_t >(doc, *sv->dict, "/Subtype");
+        if (subtype && *subtype == "/Image") {
+            paint_image(*sv->dict, *sv->data, resources);
+            return;
+        }
         if (!subtype || *subtype != "/Form") {
             if (opts.verbose && cr)
                 std::fprintf(stderr, "ypdf-render: skipping XObject %s (%s)\n",
@@ -667,10 +717,15 @@ struct gfx_t
             } else if (name == "n") {
                 finish_path();
 
-            // --- Form XObjects ---
+            // --- XObjects & Inline images ---
             } else if (name == "Do" && a.size() >= 1) {
                 if (const auto *n = ast::get_if< ast::name_t >(a[0]))
                     exec_xobject(resources, *n);
+            } else if (name == "BI" && a.size() >= 2) {
+                const auto *idict = ast::get_if< ast::dict_t >(a[0]);
+                const auto *idata = ast::get_if< ast::stream_t >(a[1]);
+                if (idict && idata)
+                    paint_image(*idict, *idata, resources);
 
             // --- Marked content / harmless metadata ops ---
             } else if (name == "BMC" || name == "BDC" || name == "EMC" ||

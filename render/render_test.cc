@@ -191,4 +191,85 @@ BOOST_AUTO_TEST_CASE(text_render_extract_and_search)
     BOOST_TEST(non_white > 100u);
 }
 
+// 2x2 DeviceRGB Image XObject mapped via cm to 100x100: top row (red, green),
+// bottom row (blue, yellow) -- proves orientation and color mapping.
+BOOST_AUTO_TEST_CASE(image_xobject_rgb_orientation)
+{
+    const std::string ops = "q 100 0 0 100 0 0 cm /Im1 Do Q";
+    const std::string rgb(
+        "\xff\x00\x00\x00\xff\x00"   // row 0 (top): red, green
+        "\x00\x00\xff\xff\xff\x00",  // row 1 (bottom): blue, yellow
+        12);
+
+    pdf_builder b;
+    b.add(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    b.add(2, "<< /Type /Pages /Kids [ 3 0 R ] /Count 1 /MediaBox [ 0 0 100 100 ] >>");
+    b.add(3, "<< /Type /Page /Parent 2 0 R /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>");
+    b.add(4, "<< /Length " + std::to_string(ops.size()) + " >>\nstream\n" + ops + "\nendstream");
+    b.add(5, "<< /Type /XObject /Subtype /Image /Width 2 /Height 2 "
+             "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Length 12 >>\nstream\n" +
+             rgb + "\nendstream");
+    const std::string pdf = b.finish(6, 1);
+
+    auto doc = model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_REQUIRE(bool(doc));
+
+    render::options_t opts;
+    opts.dpi = 72.0;
+    const auto s = render::render_page(*doc, model::pages(*doc)[0], opts);
+    BOOST_REQUIRE(s.width == 100 && s.height == 100);
+
+    // Sample centers of all four 50x50 quadrants (Cairo top-left origin).
+    BOOST_TEST(s.pixels[25 * 100 + 25] == 0xffff0000u); // top-left: red
+    BOOST_TEST(s.pixels[25 * 100 + 75] == 0xff00ff00u); // top-right: green
+    BOOST_TEST(s.pixels[75 * 100 + 25] == 0xff0000ffu); // bottom-left: blue
+    BOOST_TEST(s.pixels[75 * 100 + 75] == 0xffffff00u); // bottom-right: yellow
+}
+
+// Indexed palette + /SMask + 1-bit /ImageMask + inline image (BI ... ID ... EI).
+BOOST_AUTO_TEST_CASE(image_indexed_smask_mask_and_inline)
+{
+    // Left half: 2x1 Indexed red/blue with SMask (left=0 transparent, right=255 opaque)
+    //   -> left stays white, right becomes pure blue.
+    // Right half: inline 2x1 RGB image (left=green, right=black).
+    const std::string ops =
+        "q 50 0 0 100 0 0 cm /ImIdx Do Q "
+        "q 50 0 0 100 50 0 cm BI /W 2 /H 1 /BPC 8 /CS /RGB /L 6 ID "
+        + std::string("\x00\xff\x00\x00\x00\x00", 6) + " EI Q";
+
+    const std::string idx_data("\x40", 1);  // 1-bit pixels: 0 (red), 1 (blue)
+    const std::string smask_data("\x00\xff", 2); // alpha: 0 (left), 255 (right)
+
+    pdf_builder b;
+    b.add(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    b.add(2, "<< /Type /Pages /Kids [ 3 0 R ] /Count 1 /MediaBox [ 0 0 100 100 ] >>");
+    b.add(3, "<< /Type /Page /Parent 2 0 R /Resources << /XObject << /ImIdx 5 0 R >> >> /Contents 4 0 R >>");
+    b.add(4, "<< /Length " + std::to_string(ops.size()) + " >>\nstream\n" + ops + "\nendstream");
+    b.add(5, "<< /Type /XObject /Subtype /Image /Width 2 /Height 1 "
+             "/ColorSpace [ /Indexed /DeviceRGB 1 <FF00000000FF> ] "
+             "/BitsPerComponent 1 /SMask 6 0 R /Length 1 >>\nstream\n" +
+             idx_data + "\nendstream");
+    b.add(6, "<< /Type /XObject /Subtype /Image /Width 2 /Height 1 "
+             "/ColorSpace /DeviceGray /BitsPerComponent 8 /Length 2 >>\nstream\n" +
+             smask_data + "\nendstream");
+    const std::string pdf = b.finish(7, 1);
+
+    auto doc = model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_REQUIRE(bool(doc));
+
+    render::options_t opts;
+    opts.dpi = 72.0;
+    const auto s = render::render_page(*doc, model::pages(*doc)[0], opts);
+    BOOST_REQUIRE(s.width == 100 && s.height == 100);
+
+    // x=12: red masked to 0% alpha -> white background shows through.
+    BOOST_TEST(s.pixels[50 * 100 + 12] == 0xffffffffu);
+    // x=37: blue at 100% alpha -> pure blue.
+    BOOST_TEST(s.pixels[50 * 100 + 37] == 0xff0000ffu);
+    // x=62: inline image left pixel -> pure green.
+    BOOST_TEST(s.pixels[50 * 100 + 62] == 0xff00ff00u);
+    // x=87: inline image right pixel -> pure black.
+    BOOST_TEST(s.pixels[50 * 100 + 87] == 0xff000000u);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
