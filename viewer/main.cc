@@ -7,10 +7,10 @@
 //     ypdf [-v] <file.pdf> [page]
 //
 // Keys (zathura / vim style):
-//   j/k/h/l, arrows, wheel : pan (j/k step pages at top/bottom edge)
+//   j/k/h/l, Up/Down, wheel: pan (j/k/Up/Down step pages at top/bottom edge)
 //   Ctrl-D / Ctrl-U        : half-page down / up
-//   Space/PgDn/J           : next page
-//   Backspace/PgUp/K       : previous page
+//   Space/PgDn/Right/J     : next page
+//   Backspace/PgUp/Left/K  : previous page
 //   gg / G / <N>G          : first / last / page N
 //   Tab                    : toggle document outline (TOC) overlay
 //   Click link             : follow internal PDF link
@@ -1430,11 +1430,13 @@ struct viewer_t
 
         case SDLK_SPACE:
         case SDLK_PAGEDOWN:
+        case SDLK_RIGHT:
             goto_page(page_idx + spread_step());
             break;
 
         case SDLK_BACKSPACE:
         case SDLK_PAGEUP:
+        case SDLK_LEFT:
             goto_page(page_idx - spread_step());
             break;
 
@@ -1461,13 +1463,11 @@ struct viewer_t
             break;
 
         case SDLK_h:
-        case SDLK_LEFT:
             scroll_x -= step;
             clamp_scroll();
             break;
 
         case SDLK_l:
-        case SDLK_RIGHT:
             scroll_x += step;
             clamp_scroll();
             break;

@@ -82,9 +82,9 @@ ypdf [-v] [-V|--version] <file.pdf> [page]
 
 | Keys | Action |
 |---|---|
-| `j` / `k` / `h` / `l`, arrows, wheel | Pan (`j`/`k`/wheel step spreads at page edges) |
+| `j` / `k` / `h` / `l`, `Up` / `Down`, wheel | Pan (`j`/`k`/`Up`/`Down`/wheel step spreads at page edges) |
 | `Ctrl-D` / `Ctrl-U` | Half-page down / up |
-| `Space`, `PgDn`, `J` / `Backspace`, `PgUp`, `K` | Next / previous page (or spread in 2-up) |
+| `Space`, `PgDn`, `Right`, `J` / `Backspace`, `PgUp`, `Left`, `K` | Next / previous page (or spread in 2-up) |
 | `gg`, `Home` / `G`, `End` / `<N>G`, `:<N>` | First / last / jump to page `N` |
 | `a` / `s` / `+` (`=`) / `-` / `0` / `Ctrl`+wheel | Fit page / fit width / zoom in / out / 100% |
 | `d` | Toggle 1-up / 2-up side-by-side spread |
