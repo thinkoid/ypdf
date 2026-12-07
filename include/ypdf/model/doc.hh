@@ -25,11 +25,13 @@
 // is the on-demand deref -- including objects packed in compressed object
 // streams (ObjStm), which the scan can't reach.
 
+#include <ypdf/model/crypt.hh>
 #include <ypdf/parser.hh>
 
 #include <optional>
 #include <ranges>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -55,12 +57,16 @@ struct doc_t
     ast::dict_t trailer;
     std::unordered_map< int, ast::iobj_t > cache;
     std::unordered_map< int, objstm_t > objstms;
+    std::optional< crypt_t > crypt;
 };
 
 // Parse the cross-reference chain over [first, last) into a document, falling
 // back to a linear scan for indirect objects when the chain is unusable;
-// nullopt when neither yields a table.
+// nullopt when neither yields a table or when an encrypted document fails
+// authentication with <password> (empty string by default).
 std::optional< doc_t > load(const char *first, const char *last);
+std::optional< doc_t > load(const char *first, const char *last,
+                            std::string_view password);
 
 // Fetch the object behind a ref or an xref entry, memoized in doc.cache.
 // The returned reference points into the memo (stable across later fetches);

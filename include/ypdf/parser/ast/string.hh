@@ -34,6 +34,10 @@ struct string_t : std::string
 // string_t raw so canonical dumps and round-trips stay lossless.
 std::string decode_string(const string_t &);
 
+// Decode a PDF text string (UTF-16BE with BOM, UTF-8 with BOM, or
+// PDFDocEncoding per ISO 32000-1 §7.9.2.2) into UTF-8.
+std::string decode_text_string(const string_t &);
+
 } // namespace ypdf::parser::ast
 
 #endif // YPDF_PARSER_AST_STRING_HH

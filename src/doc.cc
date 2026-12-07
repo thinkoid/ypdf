@@ -120,6 +120,46 @@ frame_indirect(doc_t &doc, const ast::basic_xref_t &x)
     return ast::iobj_t{ ast::xref_t(x), std::move(body) };
 }
 
+// Decrypt a freshly parsed direct/offset indirect object in place if the
+// document is encrypted (objects extracted from an ObjStm are NOT decrypted
+// individually: the ObjStm stream itself was decrypted as a whole).
+void
+decrypt_if_needed(doc_t &doc, const ast::basic_xref_t &x, ast::iobj_t &obj)
+{
+    if (!doc.crypt)
+        return;
+
+    const int num = x.ref.num;
+    const int gen = x.ref.gen;
+    if (num == doc.crypt->encrypt_obj_num)
+        return;
+
+    if (obj.body.size() == 2 &&
+        ast::is< ast::dict_t >(obj.body[0]) &&
+        ast::is< ast::stream_t >(obj.body[1])) {
+        auto &dict = boost::get< ast::dict_t >(obj.body[0]);
+        auto &stm  = boost::get< ast::stream_t >(obj.body[1]);
+
+        if (const auto *type = ast::get_if< ast::name_t >(dict, "/Type");
+            type && *type == "/XRef")
+            return;
+
+        const crypt_method_t m = stream_crypt_method(*doc.crypt, doc, dict);
+        if (m != crypt_method_t::none && !stm.empty()) {
+            const std::string plain = decrypt_bytes(
+                *doc.crypt, m, num, gen,
+                std::string_view(stm.data(), stm.size()));
+            stm.assign(plain.begin(), plain.end());
+        }
+
+        decrypt_obj(*doc.crypt, num, gen, obj.body[0]);
+        return;
+    }
+
+    for (auto &elem : obj.body)
+        decrypt_obj(*doc.crypt, num, gen, elem);
+}
+
 // Fetch an object at a plain (offset) xref entry.
 ast::iobj_t
 fetch_basic(doc_t &doc, const ast::basic_xref_t &x)
@@ -142,16 +182,19 @@ fetch_basic(doc_t &doc, const ast::basic_xref_t &x)
         // marker landed early).
         if (has_indirect_length(obj))
             if (auto framed = frame_indirect(doc, x))
-                return std::move(*framed);
+                obj = std::move(*framed);
 
+        decrypt_if_needed(doc, x, obj);
         return obj;
     }
 
     // The naive parse failed -- the classic case is an indirect-/Length stream
     // whose binary data contains an "endstream" sequence, which defeats marker
     // scanning entirely.  Resolving /Length recovers it.
-    if (auto framed = frame_indirect(doc, x))
+    if (auto framed = frame_indirect(doc, x)) {
+        decrypt_if_needed(doc, x, *framed);
         return std::move(*framed);
+    }
 
     return {};
 }
@@ -170,8 +213,15 @@ inflate(doc_t &doc, const ast::dict_t &dict, const ast::stream_t &raw)
     if (!in)
         return std::string(raw.begin(), raw.end()); // best-effort: as-is
 
-    return std::string(std::istreambuf_iterator< char >(*in),
-                       std::istreambuf_iterator< char >());
+    try {
+        std::string out{ std::istreambuf_iterator< char >(*in),
+                         std::istreambuf_iterator< char >() };
+        if (in->bad())
+            return {};
+        return out;
+    } catch (const std::exception &) {
+        return {};
+    }
 }
 
 // Decode and index an ObjStm container once, memoized in doc.objstms.
@@ -433,14 +483,28 @@ find_pdf_header(const char *first, const char *last)
 } // namespace
 
 std::optional< doc_t >
-load(const char *first, const char *last)
+load(const char *first, const char *last, std::string_view password)
 {
     first = find_pdf_header(first, last);
 
-    if (auto doc = load_xrefs(first, last))
-        return doc;
+    auto doc = load_xrefs(first, last);
+    if (!doc)
+        doc = load_scan(first, last);
+    if (!doc)
+        return std::nullopt;
 
-    return load_scan(first, last);
+    const auto status = init_crypt(*doc, password, doc->crypt);
+    if (status == crypt_status_t::bad_password ||
+        status == crypt_status_t::unsupported)
+        return std::nullopt;
+
+    return doc;
+}
+
+std::optional< doc_t >
+load(const char *first, const char *last)
+{
+    return load(first, last, std::string_view{});
 }
 
 const ast::iobj_t &

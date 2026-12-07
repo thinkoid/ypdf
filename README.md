@@ -41,9 +41,13 @@ dictionary and stream; `dict_t` is a vector of pairs, `array_t` a vector of
 objects. There is nothing to subclass and nothing to own — you inspect it with
 `ast::lookup`, `ast::get_if<T>`, `ast::is<T>`, and `ast::as<T>`, or visit it.
 
-**The model and traversal** ([`include/ypdf/model/doc.hh`](include/ypdf/model/doc.hh),
+**The model, traversal, and writing** ([`include/ypdf/model/doc.hh`](include/ypdf/model/doc.hh),
+[`include/ypdf/model/crypt.hh`](include/ypdf/model/crypt.hh),
 [`include/ypdf/model/pages.hh`](include/ypdf/model/pages.hh),
-[`include/ypdf/content/parse.hh`](include/ypdf/content/parse.hh), umbrella
+[`include/ypdf/model/acroform.hh`](include/ypdf/model/acroform.hh),
+[`include/ypdf/content/parse.hh`](include/ypdf/content/parse.hh),
+[`include/ypdf/write/writer.hh`](include/ypdf/write/writer.hh),
+[`include/ypdf/write/form.hh`](include/ypdf/write/form.hh), umbrella
 [`include/ypdf/ypdf.hh`](include/ypdf/ypdf.hh)) turn a pile of objects into a
 document. `load()` walks the cross-reference chain — classic tables, xref
 streams, hybrid files with `/XRefStm`, leading bytes before `%PDF-`, `/Prev`
@@ -52,8 +56,12 @@ unusable it falls back to sweeping the bytes for indirect objects and
 synthesizing a table from what it finds. `fetch()` and `resolve()` dereference
 on demand, memoized, including cached compressed object streams; `pages()`
 walks the page tree propagating inheritable attributes and effective
-`/CropBox`; `content::parse()` tokenizes page content streams and inline
-images.
+`/CropBox`; `acroform()` inspects `/AcroForm /Fields` with attribute
+inheritance and page matching; `content::parse()` tokenizes page content
+streams and inline images; `write::writer_t` and `write::fill_form()` append
+incremental updates (classic xref tables or PDF 1.5+ xref streams per
+ISO 32000-1 §7.5.8.4) or clean decrypted rewrites, synthesize `/AP /N`
+appearance streams, strip `/XFA`/`/Perms`, and stamp or flatten pages.
 
 Stream decoding is a `boost::iostreams` filter chain, resolved up front from
 `/Filter` and `/DecodeParms` rather than negotiated as the bytes flow.
@@ -69,10 +77,14 @@ images, Optional Content default-OFF filtering, and annotation appearances).
 headless text extraction, document outline/link navigation, and native Wayland
 preference (`SDL_HINT_VIDEODRIVER=wayland,x11`).
 
-**There is no decryption.** ypdf does not implement the standard security
-handler, or any other; an encrypted document's strings and streams are read as
-the ciphertext they are. `/Encrypt` survives in the trailer and is otherwise
-ignored. This is a deliberate boundary, not a gap waiting to be filled.
+**Standard security handler decryption** ([`include/ypdf/model/crypt.hh`](include/ypdf/model/crypt.hh))
+implements `/Filter /Standard` for `V=1..5` and `R=2..6` — RC4-40/128,
+AES-128-CBC (`R=4`), and AES-256-CBC (`R=5` and ISO 32000-2 `R=6` Algorithm
+2.A / 2.B) — with self-contained crypto primitives and zero extra library
+dependencies. `model::load()` defaults to the empty user password `""` (opening
+permissions-locked PDFs automatically) and provides an optional password
+overload; strings, streams, and compressed `ObjStm` containers decrypt
+transparently on `fetch()`, honouring `/EncryptMetadata` and `/Filter /Crypt`.
 
 ## Using the viewer
 
@@ -106,13 +118,16 @@ ypdf-render [--page N] [--dpi D] [--rotate deg] [-v] [-V|--version] <file.pdf> <
 Five layers of check, because unit tests alone would not have found most of
 what has been fixed here.
 
-**Unit tests** — twenty-eight Boost.Test suites (thirty-nine targets including
-`libccittfax`), covering parsers, stream filters, model/page/content walkers,
-and pixel-level rendering/text/outline assertions. They pin the fiddly cases:
-token boundaries after keywords, non-destructive literal matching, integer and
-floating-point overflow rejected rather than clamped, escaped names, indirect
-`/Length`, LZW early-change, corrupt DCT cleanup, 12-bpc packed samples, OCG
-filtering, shadings, tiling patterns, Type 3 fonts, and annotations.
+**Unit tests** — thirty Boost.Test suites (plus `libccittfax` when built as a
+subproject), covering parsers, stream filters, Standard security handler
+decryption (`R=2..6`), model/page/AcroForm/content walkers, COS serialization
+and incremental/full PDF writing with `/AP /N` synthesis, and pixel-level
+rendering/text/outline assertions. They pin the fiddly cases: token boundaries
+after keywords, non-destructive literal matching, integer and floating-point
+overflow rejected rather than clamped, escaped names, indirect `/Length`, LZW
+early-change, corrupt DCT and `ObjStm` cleanup, 12-bpc packed samples, OCG
+filtering, shadings, tiling patterns, Type 3 fonts, annotations, and encrypted
+object streams.
 
 **Cross-parser oracle** ([`tools/xparser-oracle.sh`](tools/xparser-oracle.sh))
 — dump every object canonically and diff against xpdf's `pdfobjdump` over a

@@ -9,5 +9,5 @@ configure_file(
     input : 'version.hh.in',
     output : 'version.hh',
     configuration : vconf,
-    install : true,
+    install : not meson.is_subproject(),
     install_dir : get_option('includedir') / 'ypdf')

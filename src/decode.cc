@@ -285,6 +285,9 @@ push_named_filter(io::filtering_istream &s, const link_t &link)
     else if (n == "/JPXDecode") {
         s.push(iostreams::jpx_input_filter_t());
     }
+    else if (n == "/Crypt") {
+        // Decryption already applied transparently in model::fetch().
+    }
     else {
         return false;
     }

@@ -3,6 +3,7 @@
 #define BOOST_TEST_MODULE doc
 
 #include <ypdf/model/doc.hh>
+#include <ypdf/model/pages.hh>
 namespace ast = ypdf::parser::ast;
 
 #include <boost/test/unit_test.hpp>
@@ -530,6 +531,51 @@ BOOST_AUTO_TEST_CASE(offset_start_before_pdf_header)
     const auto *type = ast::get_if< ast::name_t >(*root, "/Type");
     BOOST_REQUIRE(type != nullptr);
     BOOST_TEST(*type == "/Catalog");
+}
+
+// A corrupt (or ciphertext) FlateDecode ObjStm must degrade cleanly to an
+// empty object instead of letting boost::iostreams::zlib_error escape fetch()
+// or pages().
+BOOST_AUTO_TEST_CASE(corrupt_objstm_does_not_throw)
+{
+    std::string pdf = "%PDF-1.7\n";
+
+    // Object 1: corrupt FlateDecode ObjStm (garbage bytes instead of zlib data).
+    const std::string garbage = "not-valid-zlib-ciphertext-bytes!!";
+    const size_t off1 = pdf.size();
+    pdf += "1 0 obj\n<< /Type /ObjStm /Filter /FlateDecode /N 1 /First 4 /Length " +
+           std::to_string(garbage.size()) + " >>\nstream\n" + garbage +
+           "\nendstream\nendobj\n";
+
+    // Object 2: Catalog pointing /Pages to compressed object 3 inside ObjStm 1.
+    const size_t off2 = pdf.size();
+    pdf += "2 0 obj\n<< /Type /Catalog /Pages 3 0 R >>\nendobj\n";
+
+    // Object 4: XRef stream placing obj 1, obj 2 (basic) and obj 3 (in ObjStm 1, index 0).
+    const size_t off4 = pdf.size();
+    std::string xdata;
+    xdata += std::string{ '\x00', '\x00', '\x00', '\x00' }; // 0: free
+    xdata += '\x01' + be16(off1) + '\x00';                  // 1: basic
+    xdata += '\x01' + be16(off2) + '\x00';                  // 2: basic
+    xdata += '\x02' + be16(1)    + '\x00';                  // 3: ObjStm 1, idx 0
+    xdata += '\x01' + be16(off4) + '\x00';                  // 4: xref stream
+
+    pdf += "4 0 obj\n<< /Type /XRef /Size 5 /W [ 1 2 1 ] /Root 2 0 R /Length " +
+           std::to_string(xdata.size()) + " >>\nstream\n" + xdata +
+           "\nendstream\nendobj\nstartxref\n" + std::to_string(off4) +
+           "\n%%EOF\n";
+
+    auto doc = ypdf::model::load(pdf.data(), pdf.data() + pdf.size());
+    BOOST_REQUIRE(bool(doc));
+
+    BOOST_CHECK_NO_THROW({
+        const ast::iobj_t &o = ypdf::model::fetch(*doc, ast::ref_t{ 3, 0 });
+        BOOST_TEST(o.body.empty());
+    });
+    BOOST_CHECK_NO_THROW({
+        const auto ps = ypdf::model::pages(*doc);
+        BOOST_TEST(ps.empty());
+    });
 }
 
 BOOST_AUTO_TEST_SUITE_END()

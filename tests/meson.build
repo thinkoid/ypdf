@@ -1,4 +1,5 @@
 templates = [
+    'acroform',
     'array',
     'ascii85_input_test',
     'ascii85_output_test',
@@ -6,6 +7,7 @@ templates = [
     'asciihex_output_test',
     'comment',
     'content',
+    'crypt',
     'decode_test',
     'doc',
     'eol',
@@ -24,6 +26,7 @@ templates = [
     'stream',
     'string',
     'tiff_predictor_input_test',
+    'write',
     'xref' ]
 
 foreach template : templates

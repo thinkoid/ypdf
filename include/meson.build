@@ -1,7 +1,10 @@
+if not meson.is_subproject()
 install_headers(
     'ypdf/content/parse.hh',
     'ypdf/detail/defs.hh',
     'ypdf/detail/overloaded.hh',
+    'ypdf/model/acroform.hh',
+    'ypdf/model/crypt.hh',
     'ypdf/model/doc.hh',
     'ypdf/model/pages.hh',
     'ypdf/ypdf.hh',
@@ -79,12 +82,16 @@ install_headers(
     'ypdf/stream/tiff_predictor_input_filter.hh',
     'ypdf/stream/jbig2_input_filter.hh',
     'ypdf/stream/jpx_input_filter.hh',
+    'ypdf/write/form.hh',
+    'ypdf/write/serialize.hh',
+    'ypdf/write/writer.hh',
 
     # Without this the whole tree lands flat in $includedir: <ypdf/...> never
     # resolves for an installed consumer, and names as common as ctype.hh and
     # error.hh sit next to the system headers.
     preserve_path : true
     )
+endif
 
 subdir('ypdf')
 
