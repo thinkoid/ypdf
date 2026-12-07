@@ -1,41 +1,7 @@
-executable(
-    'ypdf-sweep', 'sweep.cc',
-    include_directories : includes,
-    link_with : libypdf,
-    dependencies : [ boost_deps, libturbojpeg_dep, libjpeg_dep, ccittfax_dep, jbig2dec_dep, openjpeg_dep ])
-
-executable(
-    'ypdf-dump', 'dump.cc',
-    include_directories : includes,
-    link_with : libypdf,
-    dependencies : [ boost_deps, libturbojpeg_dep, libjpeg_dep, ccittfax_dep, jbig2dec_dep, openjpeg_dep ])
-
-executable(
-    'ypdf-dump-xref', 'dump-xref.cc',
-    include_directories : includes,
-    link_with : libypdf,
-    dependencies : [ boost_deps, libturbojpeg_dep, libjpeg_dep, ccittfax_dep, jbig2dec_dep, openjpeg_dep ])
-
-executable(
-    'ypdf-stream-dump', 'stream-dump.cc',
-    include_directories : includes,
-    link_with : libypdf,
-    dependencies : [ boost_deps, libturbojpeg_dep, libjpeg_dep, ccittfax_dep, jbig2dec_dep, openjpeg_dep ])
-
-executable(
-    'ypdf-page-dump', 'page-dump.cc',
-    include_directories : includes,
-    link_with : libypdf,
-    dependencies : [ boost_deps, libturbojpeg_dep, libjpeg_dep, ccittfax_dep, jbig2dec_dep, openjpeg_dep ])
-
-executable(
-    'ypdf-content-dump', 'content-dump.cc',
-    include_directories : includes,
-    link_with : libypdf,
-    dependencies : [ boost_deps, libturbojpeg_dep, libjpeg_dep, ccittfax_dep, jbig2dec_dep, openjpeg_dep ])
-
-executable(
-    'ypdf-form-dump', 'form-dump.cc',
-    include_directories : includes,
-    link_with : libypdf,
-    dependencies : [ boost_deps, libturbojpeg_dep, libjpeg_dep, ccittfax_dep, jbig2dec_dep, openjpeg_dep ])
+executable('ypdf-sweep', 'sweep.cc', dependencies : [ ypdf_dep, boost_deps ])
+executable('ypdf-dump', 'dump.cc', dependencies : [ ypdf_dep, boost_deps ])
+executable('ypdf-dump-xref', 'dump-xref.cc', dependencies : [ ypdf_dep, boost_deps ])
+executable('ypdf-stream-dump', 'stream-dump.cc', dependencies : [ ypdf_dep, boost_deps ])
+executable('ypdf-page-dump', 'page-dump.cc', dependencies : [ ypdf_dep, boost_deps ])
+executable('ypdf-content-dump', 'content-dump.cc', dependencies : [ ypdf_dep, boost_deps ])
+executable('ypdf-form-dump', 'form-dump.cc', dependencies : [ ypdf_dep, boost_deps ])

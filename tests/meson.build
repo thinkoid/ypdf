@@ -15,8 +15,6 @@ templates = [
     'lookahead',
     'name',
     'numeric',
-    'jbig2_input_test',
-    'jpx_input_test',
     'lzw_input_test',
     'obj',
     'pages',
@@ -29,12 +27,13 @@ templates = [
     'write',
     'xref' ]
 
+if have_image_codecs
+    templates += [ 'jbig2_input_test', 'jpx_input_test' ]
+endif
+
 foreach template : templates
     exe = executable(
         template + '_exe', template + '.cc',
-        include_directories : includes,
-        link_with : libypdf,
-        dependencies : [ boost_deps, libturbojpeg_dep, libjpeg_dep,
-                         ccittfax_dep, jbig2dec_dep, openjpeg_dep ])
+        dependencies : [ ypdf_dep, boost_deps ])
     test(template + '_test', exe)
 endforeach

@@ -21,7 +21,6 @@
 #include <ypdf/stream.hh>
 
 #include <boost/iostreams/device/array.hpp>
-#include <boost/iostreams/filter/zlib.hpp>
 
 #include <iterator>
 #include <memory>
@@ -149,6 +148,7 @@ resolve_values(const ast::dict_t &d, const resolve_fn &resolve)
     return out;
 }
 
+#ifdef YPDF_HAVE_IMAGE_CODECS
 // The decoded bytes of a /JBIG2Globals stream: dereference it and run it
 // through its own filter chain (best-effort raw when that fails), so
 // compressed globals arrive decoded.
@@ -188,6 +188,7 @@ ccitt_height(const ast::dict_t &dict, const resolve_fn &resolve)
 
     return 0;
 }
+#endif
 
 // A /Predictor != 1 is a PNG/TIFF post-filter over flate/lzw; it decodes
 // after its base codec, i.e. on the consumer side, so it is pushed BEFORE
@@ -221,6 +222,7 @@ push_predictor(io::filtering_istream &s, const ast::dict_t &pd)
     return true;
 }
 
+#ifdef YPDF_HAVE_IMAGE_CODECS
 void
 push_ccittfax(io::filtering_istream &s, const ast::dict_t &pd)
 {
@@ -243,6 +245,7 @@ push_jbig2(io::filtering_istream &s, const std::string &globals_)
     std::vector< unsigned char > globals(globals_.begin(), globals_.end());
     s.push(iostreams::jbig2_input_filter_t(globals));
 }
+#endif
 
 // Push the single decode filter of <link>.  Boost pushes consumer side first,
 // so within flate/lzw the predictor precedes its base.  Returns false for an
@@ -265,7 +268,7 @@ push_named_filter(io::filtering_istream &s, const link_t &link)
     else if (name_is(n, "/FlateDecode", "/Fl")) {
         if (!push_predictor(s, pd))
             return false;
-        s.push(io::zlib_decompressor());
+        s.push(iostreams::flate_input_filter_t());
     }
     else if (name_is(n, "/LZWDecode", "/LZW")) {
         if (!push_predictor(s, pd))
@@ -273,6 +276,7 @@ push_named_filter(io::filtering_istream &s, const link_t &link)
         const int early = param(pd, "/EarlyChange", 1);
         s.push(iostreams::lzw_input_filter_t(early));
     }
+#ifdef YPDF_HAVE_IMAGE_CODECS
     else if (name_is(n, "/CCITTFaxDecode", "/CCF")) {
         push_ccittfax(s, pd);
     }
@@ -285,6 +289,7 @@ push_named_filter(io::filtering_istream &s, const link_t &link)
     else if (n == "/JPXDecode") {
         s.push(iostreams::jpx_input_filter_t());
     }
+#endif
     else if (n == "/Crypt") {
         // Decryption already applied transparently in model::fetch().
     }
@@ -315,15 +320,19 @@ make_filter_chain(const ast::dict_t &dict, const resolve_fn &resolve)
         if (const auto *pd = ast::get_if< ast::dict_t >(parms[i])) {
             link.parms = resolve_values(*pd, resolve);
 
+#ifdef YPDF_HAVE_IMAGE_CODECS
             if (link.name == "/JBIG2Decode")
                 link.jbig2_globals = jbig2_globals(*pd, resolve);
+#endif
         }
 
+#ifdef YPDF_HAVE_IMAGE_CODECS
         // Fold the CCITTFax row-count fallback into the link, so the pusher
         // needs no access to the image dict.
         if (name_is(link.name, "/CCITTFaxDecode", "/CCF") &&
             param(link.parms, "/Rows", 0) < 1)
             ast::value(link.parms, "/Rows") = ast::obj_t(ccitt_height(dict, resolve));
+#endif
 
         chain.push_back(std::move(link));
     }
