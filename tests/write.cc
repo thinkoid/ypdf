@@ -366,6 +366,21 @@ BOOST_AUTO_TEST_CASE(encrypted_aes256_base_rewrites_cleanly)
     BOOST_TEST(wr::fill_form(*doc, w, { { "y_d400wf_lname", "LEBOWSKI" } }) == 1u);
 
     const std::string out = w.write();
+
+    // write_full() must emit a single contiguous 0 <Size> classic xref table
+    // with linked free entries for skipped /Encrypt holes (ISO 32000-1 §7.5.4).
+    const size_t xpos = out.rfind("\nxref\n");
+    BOOST_REQUIRE(xpos != std::string::npos);
+    const size_t tpos = out.find("\ntrailer\n", xpos);
+    BOOST_REQUIRE(tpos != std::string::npos);
+    const std::string xref_sec = out.substr(xpos + 1, tpos - xpos);
+    BOOST_TEST(xref_sec.find("xref\n0 8\n") == 0u);
+    // Object 6 was /Encrypt (skipped) -> entry 0 points to 6, entry 6 points to 0.
+    BOOST_TEST(xref_sec.find("0000000006 65535 f \n") != std::string::npos);
+    BOOST_TEST(xref_sec.find("0000000000 65535 f \n") != std::string::npos);
+    // No sparse secondary subsection header (e.g. "7 1\n").
+    BOOST_TEST(xref_sec.find("\n7 1\n") == std::string::npos);
+
     auto doc2 = model::load(out.data(), out.data() + out.size());
     BOOST_REQUIRE(bool(doc2));
     BOOST_TEST(!doc2->crypt.has_value()); // clean unencrypted rewrite
@@ -422,6 +437,115 @@ BOOST_AUTO_TEST_CASE(stamp_page_and_flatten_form)
     BOOST_REQUIRE(c2.has_value());
     BOOST_TEST(c2->find("(100 sh ACME) Tj") != std::string::npos);
     BOOST_TEST(c2->find("(200 sh GLOBEX) Tj") != std::string::npos);
+}
+
+// /MK /CA button styles (e.g. NCDOR D-400 (l) filled disc) in stamp_page() and
+// unembedded /ZapfDingbats /AP /N replacement vs. custom vector /AP preservation.
+BOOST_AUTO_TEST_CASE(button_mk_ca_disc_and_zapf_ap_replacement)
+{
+    classic_pdf_t b;
+    b.add(1, "<< /Type /Catalog /Pages 2 0 R /AcroForm 4 0 R >>");
+    b.add(2, "<< /Type /Pages /Count 1 /Kids [ 3 0 R ] >>");
+    b.add(3, "<< /Type /Page /Parent 2 0 R /MediaBox [ 0 0 612 792 ] "
+             "/Annots [ 5 0 R 6 0 R ] >>");
+    b.add(4, "<< /Fields [ 5 0 R 6 0 R ] >>");
+    // Widget 5: NCDOR-style circle button with /MK /CA (l) and unembedded /ZaDb AP.
+    b.add(5, "<< /Subtype /Widget /FT /Btn /T (circle_btn) "
+             "/Rect [ 75 340 87 352 ] /AS /Off /MK << /CA (l) >> "
+             "/AP << /N << /Yes 7 0 R >> >> >>");
+    // Widget 6: custom vector AP (no /Font) must be preserved untouched.
+    b.add(6, "<< /Subtype /Widget /FT /Btn /T (custom_btn) "
+             "/Rect [ 100 340 112 352 ] /AS /Off "
+             "/AP << /N << /Yes 9 0 R >> >> >>");
+    const std::string zadb_s = "BT /ZaDb 12 Tf 0 g (l) Tj ET";
+    b.add(7, "<< /Type /XObject /Subtype /Form /FormType 1 /BBox [ 0 0 12 12 ] "
+             "/Resources << /Font << /ZaDb 8 0 R >> >> /Length " +
+             std::to_string(zadb_s.size()) + " >>\nstream\n" + zadb_s + "\nendstream");
+    b.add(8, "<< /Type /Font /Subtype /Type1 /BaseFont /ZapfDingbats >>");
+    const std::string cust_s = "q 1 1 10 10 re f Q";
+    b.add(9, "<< /Type /XObject /Subtype /Form /FormType 1 /BBox [ 0 0 12 12 ] "
+             "/Length " + std::to_string(cust_s.size()) + " >>\nstream\n" +
+             cust_s + "\nendstream");
+
+    const std::string base = b.finish(10, 1);
+
+    // 1. Non-flattened: replaces unembedded /ZaDb AP with vector filled disc,
+    //    preserves custom vector AP untouched.
+    {
+        auto doc = model::load(base.data(), base.data() + base.size());
+        BOOST_REQUIRE(bool(doc));
+        const auto af0 = model::acroform(*doc);
+        BOOST_REQUIRE(af0.fields.size() == 2u);
+        BOOST_TEST(af0.fields[0].mk_ca == "l");
+        BOOST_TEST(af0.fields[1].mk_ca.empty());
+
+        wr::writer_t w(*doc);
+        BOOST_TEST(wr::fill_form(*doc, w, {
+            { "circle_btn", "true" },
+            { "custom_btn", "true" }
+        }) == 2u);
+        const std::string out = w.write();
+
+        auto doc2 = model::load(out.data(), out.data() + out.size());
+        BOOST_REQUIRE(bool(doc2));
+        const auto af2 = model::acroform(*doc2);
+        BOOST_REQUIRE(af2.fields.size() == 2u);
+
+        // circle_btn /AP /N /Yes is now a font-free Bézier filled disc (c + f).
+        const auto *ap5 = model::resolve_if< ast::dict_t >(*doc2, *af2.fields[0].dict, "/AP");
+        BOOST_REQUIRE(ap5 != nullptr);
+        const auto *n5 = model::resolve_if< ast::dict_t >(*doc2, *ap5, "/N");
+        BOOST_REQUIRE(n5 != nullptr);
+        const auto sv5 = model::resolve_stream(*doc2, ast::at(*n5, "/Yes"));
+        BOOST_REQUIRE(sv5.has_value());
+        BOOST_TEST(ast::lookup(*sv5->dict, "/Resources") == nullptr);
+        const std::string s5(sv5->data->begin(), sv5->data->end());
+        BOOST_TEST(s5.find(" c\n") != std::string::npos);
+        BOOST_TEST(s5.find("\nf\n") != std::string::npos);
+        BOOST_TEST(s5.find("ZaDb") == std::string::npos);
+
+        // custom_btn /AP /N /Yes kept its original custom vector stream.
+        const auto *ap6 = model::resolve_if< ast::dict_t >(*doc2, *af2.fields[1].dict, "/AP");
+        BOOST_REQUIRE(ap6 != nullptr);
+        const auto *n6 = model::resolve_if< ast::dict_t >(*doc2, *ap6, "/N");
+        BOOST_REQUIRE(n6 != nullptr);
+        const auto sv6 = model::resolve_stream(*doc2, ast::at(*n6, "/Yes"));
+        BOOST_REQUIRE(sv6.has_value());
+        const std::string s6(sv6->data->begin(), sv6->data->end());
+        BOOST_TEST(s6 == cust_s);
+    }
+
+    // 2. Flattened: circle_btn stamps a Bézier filled disc onto page /Contents.
+    {
+        auto doc = model::load(base.data(), base.data() + base.size());
+        BOOST_REQUIRE(bool(doc));
+        wr::writer_t w(*doc);
+        wr::fill_options_t opts;
+        opts.flatten = true;
+        BOOST_TEST(wr::fill_form(*doc, w, { { "circle_btn", "true" } }, opts) == 1u);
+        const std::string out = w.write();
+
+        auto doc2 = model::load(out.data(), out.data() + out.size());
+        BOOST_REQUIRE(bool(doc2));
+        const auto ps2 = model::pages(*doc2);
+        BOOST_REQUIRE(ps2.size() == 1u);
+        const auto c2 = model::contents(*doc2, ps2[0]);
+        BOOST_REQUIRE(c2.has_value());
+        BOOST_TEST(c2->find(" c\n") != std::string::npos);
+        BOOST_TEST(c2->find("\nf\n") != std::string::npos);
+    }
+
+    // 3. check_style_from_mk_ca mapping & cross/square synthesis.
+    BOOST_TEST((wr::check_style_from_mk_ca("l") == wr::check_style_t::circle));
+    BOOST_TEST((wr::check_style_from_mk_ca("8") == wr::check_style_t::cross));
+    BOOST_TEST((wr::check_style_from_mk_ca("n") == wr::check_style_t::square));
+    BOOST_TEST((wr::check_style_from_mk_ca("4") == wr::check_style_t::checkmark));
+    BOOST_TEST((wr::check_style_from_mk_ca("") == wr::check_style_t::checkmark));
+
+    auto [sq_d, sq_s] = wr::synthesize_check_ap({ 0, 0, 12, 12 }, true, wr::check_style_t::square);
+    BOOST_TEST(sq_s.find(" re f\n") != std::string::npos);
+    auto [cr_d, cr_s] = wr::synthesize_check_ap({ 0, 0, 12, 12 }, true, wr::check_style_t::cross);
+    BOOST_TEST(cr_s.find(" l S\n") != std::string::npos);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

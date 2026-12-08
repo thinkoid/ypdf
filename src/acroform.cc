@@ -198,6 +198,11 @@ walk_field(doc_t &doc, const ast::ref_t &node_ref, const ast::dict_t &node_dict,
     if (const auto *as = resolve_if< ast::name_t >(doc, node_dict, "/AS"))
         f.as = *as;
 
+    if (const auto *mk = resolve_if< ast::dict_t >(doc, node_dict, "/MK")) {
+        if (const auto *ca = resolve_if< ast::string_t >(doc, *mk, "/CA"))
+            f.mk_ca = ast::decode_text_string(*ca);
+    }
+
     if (const auto *ap = resolve_if< ast::dict_t >(doc, node_dict, "/AP")) {
         if (const ast::obj_t *n = ast::lookup(*ap, "/N")) {
             if (resolve_stream(doc, *n).has_value()) {

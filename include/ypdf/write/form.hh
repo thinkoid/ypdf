@@ -57,10 +57,23 @@ synthesize_text_ap(model::doc_t &doc,
                    int max_len = 0,
                    const ast::dict_t *dr = nullptr);
 
-// Synthesize a checkbox / radio /AP /N Form XObject (vector checkmark when
+// Button mark style mapped from widget /MK /CA ZapfDingbats captions
+// (ISO 32000-1 §12.5.6.19: "4"=check, "l"=disc, "8"=cross, "n"=square).
+enum class check_style_t
+{
+    checkmark,
+    circle,
+    cross,
+    square,
+};
+
+check_style_t check_style_from_mk_ca(std::string_view mk_ca);
+
+// Synthesize a checkbox / radio /AP /N Form XObject (vector mark when
 // <checked> is true, blank stream when false).
 std::pair< ast::dict_t, std::string >
-synthesize_check_ap(const model::rect_t &rect, bool checked);
+synthesize_check_ap(const model::rect_t &rect, bool checked,
+                    check_style_t style = check_style_t::checkmark);
 
 // Fill AcroForm fields keyed by full dotted field name.  Updates /V (and /AS
 // for checkboxes/radios), synthesizes /AP /N streams, strips /XFA and /Perms
@@ -85,6 +98,7 @@ struct stamp_t
     std::string   color_ops = "0 g";
     bool          is_check = false;
     bool          checked = false;
+    check_style_t check_style = check_style_t::checkmark;
 };
 
 // Append <stamps> onto <page>'s /Contents stream wrapped in isolated q ... Q

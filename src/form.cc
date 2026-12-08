@@ -275,25 +275,135 @@ build_text_ops(double w, double h,
 }
 
 std::string
-build_check_ops(double w, double h)
+build_check_ops(double w, double h, check_style_t style)
 {
     if (w <= 0.0 || h <= 0.0)
         return {};
 
-    // Clean vector X/checkmark inside the box margins.
-    const double m = std::min(w, h) * 0.22;
-    const double lw = std::clamp(std::min(w, h) * 0.12, 0.8, 2.2);
+    const double dim = std::min(w, h);
+    const double m   = dim * 0.22;
+    const double lw  = std::clamp(dim * 0.12, 0.8, 2.2);
 
     std::string ops;
     ops += "q\n";
-    ops += "0 G\n";
-    ops += format_real(lw) + " w 1 J 1 j\n";
-    // Draw a crisp checkmark: (m, 0.5h) -> (0.42w, m) -> (w-m, h-m)
-    ops += format_real(m) + " " + format_real(h * 0.50) + " m " +
-           format_real(w * 0.42) + " " + format_real(m) + " l " +
-           format_real(w - m) + " " + format_real(h - m) + " l S\n";
+    switch (style) {
+    case check_style_t::circle: {
+        // Filled vector disc matching ZapfDingbats (l) inside radio/bubble fields.
+        const double cx = w * 0.5;
+        const double cy = h * 0.5;
+        const double r  = dim * 0.36;
+        const double k  = r * 0.5522847498;
+        ops += "0 g\n";
+        ops += format_real(cx + r) + " " + format_real(cy) + " m\n";
+        ops += format_real(cx + r) + " " + format_real(cy + k) + " " +
+               format_real(cx + k) + " " + format_real(cy + r) + " " +
+               format_real(cx)     + " " + format_real(cy + r) + " c\n";
+        ops += format_real(cx - k) + " " + format_real(cy + r) + " " +
+               format_real(cx - r) + " " + format_real(cy + k) + " " +
+               format_real(cx - r) + " " + format_real(cy)     + " c\n";
+        ops += format_real(cx - r) + " " + format_real(cy - k) + " " +
+               format_real(cx - k) + " " + format_real(cy - r) + " " +
+               format_real(cx)     + " " + format_real(cy - r) + " c\n";
+        ops += format_real(cx + k) + " " + format_real(cy - r) + " " +
+               format_real(cx + r) + " " + format_real(cy - k) + " " +
+               format_real(cx + r) + " " + format_real(cy)     + " c\n";
+        ops += "f\n";
+        break;
+    }
+    case check_style_t::cross: {
+        ops += "0 G\n";
+        ops += format_real(lw) + " w 1 J 1 j\n";
+        ops += format_real(m) + " " + format_real(m) + " m " +
+               format_real(w - m) + " " + format_real(h - m) + " l " +
+               format_real(m) + " " + format_real(h - m) + " m " +
+               format_real(w - m) + " " + format_real(m) + " l S\n";
+        break;
+    }
+    case check_style_t::square: {
+        ops += "0 g\n";
+        ops += format_real(m) + " " + format_real(m) + " " +
+               format_real(w - 2.0 * m) + " " + format_real(h - 2.0 * m) +
+               " re f\n";
+        break;
+    }
+    case check_style_t::checkmark:
+    default: {
+        ops += "0 G\n";
+        ops += format_real(lw) + " w 1 J 1 j\n";
+        // Draw a crisp checkmark: (m, 0.5h) -> (0.42w, m) -> (w-m, h-m)
+        ops += format_real(m) + " " + format_real(h * 0.50) + " m " +
+               format_real(w * 0.42) + " " + format_real(m) + " l " +
+               format_real(w - m) + " " + format_real(h - m) + " l S\n";
+        break;
+    }
+    }
     ops += "Q\n";
     return ops;
+}
+
+bool
+is_unembedded_zapf_dingbats_font(model::doc_t &doc, const ast::obj_t &font_obj)
+{
+    const auto *fd = model::resolve_if< ast::dict_t >(doc, font_obj);
+    if (!fd)
+        return false;
+    const auto *bf = model::resolve_if< ast::name_t >(doc, *fd, "/BaseFont");
+    if (!bf || *bf != "/ZapfDingbats")
+        return false;
+    if (const auto *desc = model::resolve_if< ast::dict_t >(doc, *fd, "/FontDescriptor")) {
+        if (ast::lookup(*desc, "/FontFile") ||
+            ast::lookup(*desc, "/FontFile2") ||
+            ast::lookup(*desc, "/FontFile3"))
+            return false;
+    }
+    return true;
+}
+
+bool
+stream_uses_unembedded_zapf_dingbats(model::doc_t &doc, const ast::dict_t &sdict)
+{
+    const auto *res = model::resolve_if< ast::dict_t >(doc, sdict, "/Resources");
+    if (!res)
+        return false;
+    const auto *fonts = model::resolve_if< ast::dict_t >(doc, *res, "/Font");
+    if (!fonts || fonts->empty())
+        return false;
+    bool saw_zadb = false;
+    for (const auto &[_, fval] : *fonts) {
+        if (!is_unembedded_zapf_dingbats_font(doc, fval))
+            return false;
+        saw_zadb = true;
+    }
+    return saw_zadb;
+}
+
+// True when a button widget's existing /AP /N stream(s) rely on unembedded
+// /BaseFont /ZapfDingbats (which renders literally as "4" or "l" when URW/
+// gsfonts is absent).  Custom vector /AP /N streams return false.
+bool
+ap_uses_unembedded_zapf_dingbats(model::doc_t &doc, const ast::dict_t *widget_dict)
+{
+    if (!widget_dict)
+        return false;
+    const auto *ap = model::resolve_if< ast::dict_t >(doc, *widget_dict, "/AP");
+    if (!ap)
+        return false;
+    const ast::obj_t *n = ast::lookup(*ap, "/N");
+    if (!n)
+        return false;
+    if (const auto sv = model::resolve_stream(doc, *n); sv.has_value() && sv->dict)
+        return stream_uses_unembedded_zapf_dingbats(doc, *sv->dict);
+    if (const auto *nd = model::resolve_if< ast::dict_t >(doc, *n)) {
+        for (const auto &[k, v] : *nd) {
+            if (k == "/Off")
+                continue;
+            if (const auto sv = model::resolve_stream(doc, v); sv.has_value() && sv->dict) {
+                if (stream_uses_unembedded_zapf_dingbats(doc, *sv->dict))
+                    return true;
+            }
+        }
+    }
+    return false;
 }
 
 bool
@@ -459,8 +569,21 @@ synthesize_text_ap(model::doc_t &doc,
     return { std::move(form), std::move(stream) };
 }
 
+check_style_t
+check_style_from_mk_ca(std::string_view mk_ca)
+{
+    if (mk_ca == "l")
+        return check_style_t::circle;
+    if (mk_ca == "8")
+        return check_style_t::cross;
+    if (mk_ca == "n")
+        return check_style_t::square;
+    return check_style_t::checkmark;
+}
+
 std::pair< ast::dict_t, std::string >
-synthesize_check_ap(const model::rect_t &rect, bool checked)
+synthesize_check_ap(const model::rect_t &rect, bool checked,
+                    check_style_t style)
 {
     const double w = std::abs(rect.x2 - rect.x1);
     const double h = std::abs(rect.y2 - rect.y1);
@@ -471,7 +594,7 @@ synthesize_check_ap(const model::rect_t &rect, bool checked)
     ast::value(form, "/FormType") = ast::obj_t(1);
     ast::value(form, "/BBox")     = ast::obj_t(ast::array_t{ 0.0, 0.0, w, h });
 
-    std::string stream = checked ? build_check_ops(w, h) : std::string{};
+    std::string stream = checked ? build_check_ops(w, h, style) : std::string{};
     return { std::move(form), std::move(stream) };
 }
 
@@ -516,7 +639,7 @@ stamp_page(model::doc_t &doc, writer_t &writer,
         body += "0 0 " + format_real(w) + " " + format_real(h) + " re W n\n";
         if (st.is_check) {
             if (st.checked)
-                body += build_check_ops(w, h);
+                body += build_check_ops(w, h, st.check_style);
         } else {
             auto [fk, bf] = key_for(st.font_name);
             body += build_text_ops(w, h, st.text, fk, bf,
@@ -626,6 +749,7 @@ fill_form(model::doc_t &doc, writer_t &writer,
             st.rect = *f.rect;
             if (f.ft == "/Btn") {
                 st.is_check = true;
+                st.check_style = check_style_from_mk_ca(f.mk_ca);
                 if (f.ff & kFfRadio) {
                     const ast::name_t target = ensure_leading_slash(val);
                     st.checked = (target != "/Off") &&
@@ -692,19 +816,28 @@ fill_form(model::doc_t &doc, writer_t &writer,
                     if (f.ref.num == f.field_ref.num)
                         ast::value(*wd, "/V") = ast::obj_t(field_state);
 
-                    // Synthesize /AP /N if widget has no pre-built appearance.
-                    if (opts.synthesize_ap && !f.has_ap && f.rect) {
-                        const ast::name_t on_key =
-                            (widget_state != "/Off") ? widget_state
-                            : (!f.on_states.empty() ? f.on_states.front()
-                                                    : ast::name_t("/Yes"));
-                        auto [on_d, on_s] = synthesize_check_ap(*f.rect, true);
-                        auto [off_d, off_s] = synthesize_check_ap(*f.rect, false);
+                    // Synthesize vector /AP /N when widget has no pre-built
+                    // appearance or relies on unembedded /ZapfDingbats.
+                    if (opts.synthesize_ap && f.rect &&
+                        (!f.has_ap || ap_uses_unembedded_zapf_dingbats(doc, f.dict))) {
+                        const check_style_t style = check_style_from_mk_ca(f.mk_ca);
+                        std::vector< ast::name_t > on_keys = f.on_states;
+                        if (widget_state != "/Off" &&
+                            std::find(on_keys.begin(), on_keys.end(), widget_state) ==
+                                on_keys.end()) {
+                            on_keys.push_back(widget_state);
+                        }
+                        if (on_keys.empty())
+                            on_keys.emplace_back("/Yes");
+
+                        auto [on_d, on_s] = synthesize_check_ap(*f.rect, true, style);
+                        auto [off_d, off_s] = synthesize_check_ap(*f.rect, false, style);
                         const ast::ref_t on_ref = writer.add_stream(std::move(on_d), std::move(on_s));
                         const ast::ref_t off_ref = writer.add_stream(std::move(off_d), std::move(off_s));
 
                         ast::dict_t n_dict;
-                        ast::value(n_dict, on_key) = ast::obj_t(on_ref);
+                        for (const auto &k : on_keys)
+                            ast::value(n_dict, k) = ast::obj_t(on_ref);
                         ast::value(n_dict, "/Off") = ast::obj_t(off_ref);
                         ast::dict_t ap_dict;
                         ast::value(ap_dict, "/N") = ast::obj_t(std::move(n_dict));

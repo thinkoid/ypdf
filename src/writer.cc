@@ -76,15 +76,11 @@ struct xref_rec_t
     int      gen = 0;
 };
 
-// Emit a classic xref table with minimal contiguous subsections.
+// Emit a classic xref table with minimal contiguous subsections (incremental).
 void append_classic_xref(std::string &out,
-                         const std::vector< xref_rec_t > &recs,
-                         bool include_zero_free)
+                         const std::vector< xref_rec_t > &recs)
 {
     out += "xref\n";
-    if (include_zero_free) {
-        out += "0 1\n0000000000 65535 f \n";
-    }
 
     size_t i = 0;
     while (i < recs.size()) {
@@ -101,6 +97,47 @@ void append_classic_xref(std::string &out,
             out += line;
         }
         i = j;
+    }
+}
+
+// Emit a single contiguous 0..<size-1> classic xref table per ISO 32000-1 §7.5.4,
+// linking free entries for object 0 and any skipped /Encrypt, /XRef, or /ObjStm
+// holes.
+void append_full_classic_xref(std::string &out,
+                              const std::vector< xref_rec_t > &recs,
+                              int size)
+{
+    if (size < 1)
+        size = 1;
+
+    std::vector< const xref_rec_t * > by_num(size_t(size), nullptr);
+    for (const auto &r : recs) {
+        if (r.num > 0 && r.num < size)
+            by_num[size_t(r.num)] = &r;
+    }
+
+    std::vector< int > next_free(size_t(size), 0);
+    int prev_free = 0;
+    for (int n = 1; n < size; ++n) {
+        if (!by_num[size_t(n)]) {
+            next_free[size_t(prev_free)] = n;
+            prev_free = n;
+        }
+    }
+    next_free[size_t(prev_free)] = 0;
+
+    out += "xref\n0 " + std::to_string(size) + "\n";
+    for (int n = 0; n < size; ++n) {
+        char line[32];
+        if (const xref_rec_t *r = by_num[size_t(n)]) {
+            std::snprintf(line, sizeof line, "%010llu %05d n \n",
+                          static_cast< unsigned long long >(r->off),
+                          r->gen);
+        } else {
+            std::snprintf(line, sizeof line, "%010d 65535 f \n",
+                          next_free[size_t(n)]);
+        }
+        out += line;
     }
 }
 
@@ -286,7 +323,7 @@ writer_t::write_incremental()
 
     if (!is_xref_stream) {
         const uint64_t xref_off = out.size();
-        append_classic_xref(out, recs, false);
+        append_classic_xref(out, recs);
 
         ast::dict_t tr = trailer_;
         erase_key(tr, "/XRefStm");
@@ -430,15 +467,16 @@ writer_t::write_full()
                   return a.num < b.num;
               });
 
+    const int size = std::max(next_num_, max_written + 1);
     const uint64_t xref_off = out.size();
-    append_classic_xref(out, recs, true);
+    append_full_classic_xref(out, recs, size);
 
     ast::dict_t tr;
     for (const char *keep : { "/Root", "/Info", "/ID" }) {
         if (const ast::obj_t *v = ast::lookup(trailer_, keep))
             ast::value(tr, keep) = *v;
     }
-    ast::value(tr, "/Size") = ast::obj_t(std::max(next_num_, max_written + 1));
+    ast::value(tr, "/Size") = ast::obj_t(size);
 
     out += "trailer\n";
     out += serialize(ast::obj_t(tr));

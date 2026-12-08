@@ -42,6 +42,7 @@ struct field_t
 
     std::string                value;          // inherited /V (UTF-8 string or /Name)
     ast::name_t                as;             // widget /AS appearance state
+    std::string                mk_ca;          // widget /MK /CA normal caption
     std::vector< ast::name_t > on_states;      // non-/Off keys in /AP /N subdict
     bool                       has_ap = false; // true when /AP /N is present
 };
