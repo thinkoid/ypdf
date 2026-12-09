@@ -72,6 +72,7 @@ install_headers(
     'ypdf/stream/asciihex_input_filter.hh',
     'ypdf/stream/asciihex_output_filter.hh',
     'ypdf/stream/dct_input_filter.hh',
+    'ypdf/stream/flate_input_filter.hh',
     'ypdf/stream/lzw_filter_base.hh',
     'ypdf/stream/lzw_input_filter.hh',
     'ypdf/stream/lzw_output_filter.hh',
